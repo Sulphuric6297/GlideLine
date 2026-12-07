@@ -6,7 +6,7 @@ import { MARKED_FIELDS, createField, fieldHome, fieldKindOf, fieldOutline, isBal
 import {
   createAmenity, createArea, createBasket, createDropZone, createLabel, createLine, createMando, createStructure, createTee, createTree, createRock,
   insertHole, autoWalks, basketHoles, belongsTo, bendOwner, closestHole, holeBaskets, holeTees, itemHoleId, movedGroup, newHole, obPicked, obPieces, teeFor, wholeHoles, withoutStretch, holeLabel, fairwayShiftAt, fairwayWidthAt
-} from "../lib/course";
+, activeLayout, layoutsOf, withTeeLayouts } from "../lib/course";
 import { centroid, nearestOnSegment, pathLength, pointAlong, simplify, smoothPath } from "../lib/geom";
 import { courseStats, holeStats } from "../lib/holeStats";
 import type { AreaItem, BasketItem, CourseDoc, CourseItem, FieldKind, FieldLeague, FieldPart, FieldPartSet, Hole, LineItem, LineKind, P, PinPosition, TeeLevel, ToolMode, TreeItem, TreeKind } from "../types";
@@ -687,10 +687,22 @@ export const bendHoleAt = (holeId: string, p: P) => {
 
 /** The layout worked on: its tees and pins to the fore, new tees in its color. */
 export const pickLayout = (id: string) => {
-  const layout = getDoc().layouts.find(l => l.id === id);
+  const layout = layoutsOf(getDoc()).find(l => l.id === id);
   if (!layout) return;
-  changeDoc(() => ({ activeLayout: id }));
+  // (a tee's own layout: every tee's layout is kept with the course from here on)
+  changeDoc(d => ({ ...(d.layouts.some(l => l.id === id) ? {} : withTeeLayouts(d)), activeLayout: id }));
   useEditor.getState().set({ teeLevel: layout.tee });
+};
+
+/** The layout the course map draws as its main one. */
+export const pickMapLayout = (id: string) => changeDoc(d => {
+  const kept = d.layouts.some(l => l.id === id) ? {} : withTeeLayouts(d);
+  return { ...kept, style: { ...(kept.style ?? d.style), mapLayout: id } };
+});
+
+/** Every tee's layout kept with the course (all of them asked for at once). */
+export const keepTeeLayouts = () => {
+  if (layoutsOf(getDoc()) !== getDoc().layouts) changeDoc(d => withTeeLayouts(d));
 };
 
 /** A tee of a color put on every finished hole that has none: back from the tee it plays now for
@@ -719,8 +731,7 @@ export const addLayoutTees = (level: TeeLevel) => {
 /** The tee a hole is played from in the current layout. */
 export const layoutTee = (holeId: string) => {
   const doc = getDoc();
-  const layout = doc.layouts.find(l => l.id === doc.activeLayout);
-  return teeFor(doc, holeId, layout?.tee);
+  return teeFor(doc, holeId, activeLayout(doc)?.tee);
 };
 
 /** Recomputes an area's middle after its points changed (kept in step for labels and picking). */

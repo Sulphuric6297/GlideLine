@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, ChevronUp, Link2, Info, Loader2, X, ClipboardCheck, Download, Eye, EyeOff, MapPinned, Palette, Plus, Route, Trash2, Users, type LucideIcon } from "lucide-react";
 import { TEE_LEVELS, TEE_ORDER, generateId, FT_PER_M } from "../constants";
-import { activeLayout, holeBaskets, holeTees } from "../lib/course";
+import { activeLayout, holeBaskets, holeTees, layoutsOf, withTeeLayouts } from "../lib/course";
 import { EXAMPLE_ID } from "../lib/example";
 import { asItCame } from "../lib/importSite";
 import { courseIssues, courseStats, courseTotals, levelsOnCourse, openIssues, playsOf, swapped, type HoleStats, type SafetyIssue } from "../lib/holeStats";
@@ -350,7 +350,7 @@ function SiteStep({ onFindSite }: { onFindSite: () => void }) {
  * layout plays like it), and its tees can be added to them all at once. */
 function LayoutGaps({ compact = false }: { compact?: boolean }) {
   const doc = useCourse(s => s.doc);
-  const layout = doc.layouts.length > 1 ? activeLayout(doc) : undefined;
+  const layout = layoutsOf(doc).length > 1 ? activeLayout(doc) : undefined;
   if (!layout) return null;
   const missing = doc.holes.filter(h => { const t = holeTees(doc, h.id); return t.length > 0 && !t.some(x => x.level === layout.tee); }).length;
   if (!missing) return null;
@@ -368,11 +368,12 @@ function LayoutGaps({ compact = false }: { compact?: boolean }) {
  * just each one's tee color, its name in the tip. */
 export function LayoutPicker({ compact = false, slim = false }: { compact?: boolean; slim?: boolean }) {
   const doc = useCourse(s => s.doc);
-  if (doc.layouts.length < 2) return null;
+  const all = layoutsOf(doc);
+  if (all.length < 2) return null;
   return (
     <>
     <div role="radiogroup" aria-label="Layout" data-testid="layout-picker" className={`flex flex-wrap gap-1 ${compact ? "" : "mb-2"}`}>
-      {doc.layouts.map(l => {
+      {all.map(l => {
         const on = l.id === doc.activeLayout;
         return (
           <button key={l.id} role="radio" aria-checked={on} onClick={() => pickLayout(l.id)}
@@ -391,7 +392,9 @@ export function LayoutPicker({ compact = false, slim = false }: { compact?: bool
 
 function LayoutEditor({ open, setOpen, picker = true }: { open: boolean; setOpen: (f: (o: boolean) => boolean) => void; picker?: boolean }) {
   const doc = useCourse(s => s.doc);
-  const setLayouts = (layouts: Layout[], history = true) => changeDoc(() => ({ layouts }), history);
+  // (every tee's layout is here to change: changing one keeps them all with the course)
+  const all = layoutsOf(doc);
+  const setLayouts = (fn: (ls: Layout[]) => Layout[], history = true) => changeDoc(d => { const kept = withTeeLayouts(d); return { ...kept, layouts: fn(kept.layouts ?? d.layouts) }; }, history);
   const remove = (l: Layout) => {
     changeDoc(d => ({ layouts: d.layouts.filter(x => x.id !== l.id), activeLayout: d.activeLayout === l.id ? d.layouts.find(x => x.id !== l.id)!.id : d.activeLayout }));
     toast(`Removed the ${l.name || "unnamed"} layout.`, "info", true);
@@ -401,23 +404,23 @@ function LayoutEditor({ open, setOpen, picker = true }: { open: boolean; setOpen
       {picker && <LayoutPicker />}
       {open && (
         <div className="mt-2 space-y-2" data-testid="layout-editor">
-          {doc.layouts.map(l => (
+          {all.map(l => (
             <div key={l.id} className="bg-white/[0.07] rounded-lg p-2 space-y-1.5">
               <div className="flex gap-1.5">
                 {/* (typed: one undo step for the whole name, once it's done) */}
-                <TextInput label="Layout name" value={l.name} onChange={v => setLayouts(useCourse.getState().doc.layouts.map(x => (x.id === l.id ? { ...x, name: v } : x)), false)} onDone={() => useCourse.getState().commit()} />
-                {doc.layouts.length > 1 && <button aria-label="Remove layout" className="text-zinc-400 hover:text-red-400 px-1 touch:min-w-[44px] touch:flex touch:items-center touch:justify-center" onClick={() => remove(l)}><Trash2 size={14} /></button>}
+                <TextInput label="Layout name" value={l.name} onChange={v => setLayouts(ls => ls.map(x => (x.id === l.id ? { ...x, name: v } : x)), false)} onDone={() => useCourse.getState().commit()} />
+                {doc.layouts.length > 1 && doc.layouts.some(x => x.id === l.id) && <button aria-label="Remove layout" className="text-zinc-400 hover:text-red-400 px-1 touch:min-w-[44px] touch:flex touch:items-center touch:justify-center" onClick={() => remove(l)}><Trash2 size={14} /></button>}
               </div>
-              <Segmented label="Layout tees" value={l.tee} onChange={v => setLayouts(doc.layouts.map(x => (x.id === l.id ? { ...x, tee: v as TeeLevel } : x)))} options={TEE_ORDER.map(t => ({ value: t, label: <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full ring-1 ring-black/40 shrink-0" style={{ background: TEE_LEVELS[t].color }} />{TEE_LEVELS[t].label}</span>, title: `${TEE_LEVELS[t].label} tees` }))} />
-              <Segmented label="Layout pins" value={l.pin} onChange={v => setLayouts(doc.layouts.map(x => (x.id === l.id ? { ...x, pin: v as PinPosition } : x)))} options={(["A", "B", "C", "D"] as PinPosition[]).map(p => ({ value: p, label: p, title: `Pin ${p}` }))} />
+              <Segmented label="Layout tees" value={l.tee} onChange={v => setLayouts(ls => ls.map(x => (x.id === l.id ? { ...x, tee: v as TeeLevel } : x)))} options={TEE_ORDER.map(t => ({ value: t, label: <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full ring-1 ring-black/40 shrink-0" style={{ background: TEE_LEVELS[t].color }} />{TEE_LEVELS[t].label}</span>, title: `${TEE_LEVELS[t].label} tees` }))} />
+              <Segmented label="Layout pins" value={l.pin} onChange={v => setLayouts(ls => ls.map(x => (x.id === l.id ? { ...x, pin: v as PinPosition } : x)))} options={(["A", "B", "C", "D"] as PinPosition[]).map(p => ({ value: p, label: p, title: `Pin ${p}` }))} />
             </div>
           ))}
           <Button small onClick={() => {
             const id = `layout-${generateId()}`;
-            const used = new Set(doc.layouts.map(l => l.tee));
+            const used = new Set(all.map(l => l.tee));
             const tee = TEE_ORDER.find(t => !used.has(t)) ?? "white";
             // (the course map keeps showing the layout it had)
-            changeDoc(d => ({ layouts: [...d.layouts, { id, name: TEE_LEVELS[tee].label, tee, pin: "A" }], ...(d.style.mapLayout ? {} : { style: { ...d.style, mapLayout: d.activeLayout } }) }));
+            changeDoc(d => { const kept = withTeeLayouts(d); return { ...kept, layouts: [...(kept.layouts ?? d.layouts), { id, name: TEE_LEVELS[tee].label, tee, pin: "A" as PinPosition }], ...(kept.style || d.style.mapLayout ? {} : { style: { ...d.style, mapLayout: d.activeLayout } }) }; });
             pickLayout(id);
           }}><Plus size={14} /> Add a layout</Button>
         </div>
@@ -526,7 +529,7 @@ export function HolesStep({ course = false }: { course?: boolean }) {
   const played = doc.holes.reduce((n, h) => n + playsOf(doc, h.id), 0);
   // One layout: no switcher above the list, its editor a link in the list's header
   const [layoutsOpen, setLayoutsOpen] = useState(false);
-  const oneLayout = doc.layouts.length < 2 && !layoutsOpen;
+  const oneLayout = layoutsOf(doc).length < 2 && !layoutsOpen;
   const checks = useHoleChecks();
   const levels = levelsOnCourse(doc);
   return (
@@ -754,7 +757,7 @@ export function HolesColumn() {
   return (
     <div className={`absolute left-3 top-3 bottom-3 ${more ? "z-30" : "z-20"} flex flex-col gap-2 pointer-events-none`} data-testid="holes-column">
       <div className={`glass pointer-events-auto rounded-[22px] p-1.5 flex flex-col gap-0.5 max-h-full min-h-0 ${slim ? "w-[52px]" : "w-[172px]"}`} data-testid="hole-list">
-        {doc.layouts.length > 1 && <div className="pb-1 mb-0.5 border-b border-white/10"><LayoutPicker compact slim={slim} /></div>}
+        {layoutsOf(doc).length > 1 && <div className="pb-1 mb-0.5 border-b border-white/10"><LayoutPicker compact slim={slim} /></div>}
         <div className="overflow-y-auto min-h-0 flex flex-col gap-0.5">
           {stats.map(s => <HoleRow key={s.holeId} s={s} check={checks.get(s.holeId)} slim={slim} />)}
         </div>
