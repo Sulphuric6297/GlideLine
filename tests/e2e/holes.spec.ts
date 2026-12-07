@@ -790,7 +790,7 @@ test.describe("on a phone", () => {
     await page.getByTestId("strip-material").tap();
     await page.getByTestId("mount-material").getByRole("radio", { name: "Stone" }).tap();
     expect((await basket()).mountMaterial).toBe("stone");
-    await page.keyboard.press("Escape");
+    // (the next setting's menu takes the open one's place)
     await page.getByTestId("strip-mountFill").tap();
     await page.getByTestId("mount-fill").getByRole("radio", { name: "Grass" }).tap();
     expect((await basket()).mountFill).toBe("grass");
