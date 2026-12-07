@@ -768,7 +768,7 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
           return c;
         };
         // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
-        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#c9c4bc", vertexColors: true, transparent: true, forceSinglePass: true });
+        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#b9b1a6", vertexColors: true, transparent: true, forceSinglePass: true });
       })
       : barkMaterial();
     add(new THREE.Mesh(geo, bark));
