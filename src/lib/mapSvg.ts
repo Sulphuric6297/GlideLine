@@ -1481,7 +1481,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
-    sym.push(`<g opacity="${o}">${under}${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);
+    sym.push(`<g opacity="${o}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number, under)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
     sym.push(`</g>`);
   }
