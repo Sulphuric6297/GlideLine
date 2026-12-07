@@ -450,12 +450,12 @@ const endGrain = () => mat("mount:endgrain", () => {
       }
       g.closePath();
     };
-    g.fillStyle = "#43362b";
+    g.fillStyle = "#5b4836";
     g.fillRect(0, 0, S, S);
     // (the bark's own furrows, seen end on)
     for (let i = 0; i < 220; i++) {
       const a = lump(i, 1, 7) * TAU, r0 = C * (END_WOOD - 0.01), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
-      g.strokeStyle = i % 3 ? "rgba(22,16,12,.5)" : "rgba(124,104,86,.4)";
+      g.strokeStyle = i % 3 ? "rgba(28,19,12,.55)" : "rgba(168,140,104,.45)";
       g.lineWidth = 1 + lump(i, 5, 5) * 2.2;
       g.beginPath(); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a + 0.02) * r1, C + Math.sin(a + 0.02) * r1); g.stroke();
     }
@@ -492,14 +492,16 @@ const endGrain = () => mat("mount:endgrain", () => {
     // (weathered: grey in patches, greyer toward the bark)
     for (let i = 0; i < 16; i++) {
       const x = lump(i, 3, 1) * S, y = lump(i, 1, 6) * S, r = 40 + lump(i, 7, 7) * 90, w = g.createRadialGradient(x, y, 0, x, y, r);
-      w.addColorStop(0, `rgba(152,146,136,${0.1 + 0.14 * lump(i, 2, 2)})`);
-      w.addColorStop(1, "rgba(152,146,136,0)");
+      // (and stained here and there: every third patch dark, not grey)
+      const tone = i % 3 ? "140,134,124" : "70,52,36";
+      w.addColorStop(0, `rgba(${tone},${0.14 + 0.16 * lump(i, 2, 2)})`);
+      w.addColorStop(1, `rgba(${tone},0)`);
       g.fillStyle = w;
       g.fillRect(x - r, y - r, r * 2, r * 2);
     }
     const edge = g.createRadialGradient(C, C, C * 0.55, C, C, C * END_WOOD);
     edge.addColorStop(0, "rgba(112,106,96,0)");
-    edge.addColorStop(1, "rgba(112,106,96,.38)");
+    edge.addColorStop(1, "rgba(104,98,88,.5)");
     g.fillStyle = edge;
     g.fillRect(0, 0, S, S);
     // (checks: opened as it dried, widest where they start, none straight)
@@ -618,7 +620,7 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     const r = W / 2, N = 64, TAU = Math.PI * 2, maps = ezBarkMaps("oak");
     const rootN = 4 + Math.round(lump(W, h, 1) * 2);
     const roots = Array.from({ length: rootN }, (_, i) => ({ a: ((i + 0.15 + 0.7 * lump(W, i, 2)) / rootN) * TAU, s: 0.45 + 0.55 * lump(h, i, 3), w: 0.34 + 0.2 * lump(W + h, i, 4) }));
-    const F = Math.min(h * 0.8, Math.max(0.55, r * 0.6));
+    const F = Math.min(h * 0.55, Math.max(0.55, r * 0.45));
     const out = (a: number, y: number) => {
       const e = Math.min(1.2, Math.max(0, 1 - y / F));
       let root = 0;
