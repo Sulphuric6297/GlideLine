@@ -1460,18 +1460,25 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       const at = (u: number, v: number) => toScreen({ x: b.x + u * ct - v * st, y: b.y + u * st + v * ct });
       const sq = (w: number, l = w) => pts([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => at((u * w) / 2, (v * l) / 2)));
       const sw = n(Math.max(0.5 * ts, 0.25));
-      if (mount === "mound") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#dfeccb" fill-opacity="0.2" stroke="#1d160f" stroke-opacity="0.4" stroke-width="${sw}" stroke-dasharray="${n(1.6 * ts)} ${n(1.6 * ts)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 4) * k)}" fill="#dfeccb" fill-opacity="0.22"/>`;
+      if (mount === "mound") {
+        // (as a knoll is drawn: a form line round it with ticks pointing downhill, lighter toward its top)
+        const R = (mw / 2) * k, ticks = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a); return `M${n(p.x + c * R * 0.62)} ${n(p.y + sn * R * 0.62)}L${n(p.x + c * R * 0.9)} ${n(p.y + sn * R * 0.9)}`; }).join("");
+        under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(R)}" fill="#dfeccb" fill-opacity="0.2"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(R * 0.62)}" fill="#dfeccb" fill-opacity="0.22" stroke="#1d160f" stroke-opacity="0.45" stroke-width="${sw}"/><path d="${ticks}" stroke="#1d160f" stroke-opacity="0.45" stroke-width="${sw}" stroke-linecap="round"/>`;
+      }
       else if (mount === "pyramid") {
         // (each tier as it's seen from above: what's on its step, inside its wall of wood or stone;
         // grass a lighter green the higher it stands, as a mound's is)
         const s = pyramidShape(b), of = b.mountMaterial ?? "timber", on = of === "grass" ? "grass" : of === "concrete" ? "concrete" : mountFillOf(b) ?? "slab";
-        const fill = ({ slab: ["#8f8b82", "#a3a097"], concrete: ["#b0ab9f", "#c8c4ba"], gravel: ["#a39a86", "#b5ad9b"], woodchips: ["#7a5236", "#8c6243"], grass: ["#dfeccb", "#dfeccb"] } as Record<string, string[]>)[on];
-        const wall = s.wall ? (of === "stone" ? "#7d7a72" : "#5e452d") : "#1d160f", wide = s.wall ? n(Math.max(s.wall * k, Number(sw))) : sw;
-        for (let i = 0; i < s.n; i++) under += `<polygon points="${sq(s.width(i) - s.wall)}" fill="${fill[i % 2]}"${on === "grass" ? ' fill-opacity="0.24"' : ""} stroke="${wall}" stroke-opacity="${s.wall ? 1 : 0.55}" stroke-width="${wide}" stroke-linejoin="${s.wall ? "miter" : "round"}"/>`;
+        const fill = ({ slab: ["#8f8b82", "#a3a097"], concrete: ["#b0ab9f", "#c8c4ba"], gravel: ["#a39a86", "#b5ad9b"], woodchips: ["#7a5236", "#8c6243"], grass: ["#8db565", "#8db565"] } as Record<string, string[]>)[on];
+        // (a grass one is outlined in green, not as a built thing is)
+        const wall = s.wall ? (of === "stone" ? "#7d7a72" : "#5e452d") : of === "grass" ? "#4d6b34" : "#1d160f", wide = s.wall ? n(Math.max(s.wall * k, Number(sw))) : sw;
+        for (let i = 0; i < s.n; i++) under += `<polygon points="${sq(s.width(i) - s.wall)}" fill="${fill[i % 2]}"${on === "grass" ? ' fill-opacity="0.42"' : ""} stroke="${wall}" stroke-opacity="${s.wall ? 1 : of === "grass" ? 0.85 : 0.55}" stroke-width="${wide}" stroke-linejoin="${s.wall ? "miter" : "round"}"/>`;
       } else if (mount === "stump") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#b89572" stroke="#5b4634" stroke-width="${n(Math.max(0.8 * ts, 0.3))}"/>`;
       else if (mount === "boulder") under = `<polygon points="${pts([[-1, 0.1], [-0.72, -0.62], [-0.1, -0.86], [0.62, -0.6], [1, 0.02], [0.7, 0.66], [0.02, 0.84], [-0.66, 0.6]].map(([u, v]) => at((u * mw) / 2, (v * mw * 0.86) / 2)))}" fill="${stoneShown(b.mountStone ?? "granite")}" stroke="#55524b" stroke-width="${sw}" stroke-linejoin="round"/>`;
       else if (mount === "platform") under = `<polygon points="${sq(mw, mountLengthOf(b))}" fill="#a07c5a" stroke="#4d3826" stroke-width="${sw}" stroke-linejoin="round"/>`;
-      else if (mount === "hanging") { const a = at(-mw / 2 - 0.6, 0), c = at(mw / 2 + 0.6, 0); under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.55 * k, 0.6 * ts))}" stroke-linecap="square"/>`; }
+      else if (mount === "hanging") { const a = at(-mw / 2 - 0.6, 0), c = at(mw / 2 + 0.6, 0); const post = n(Math.max(0.5 * k, 1.1 * ts)), e = at(-mw / 2, 0), f = at(mw / 2, 0);
+        // (the beam, and a post at each end of it)
+        under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.55 * k, 0.6 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
     sym.push(`<g opacity="${o}">${under}${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);

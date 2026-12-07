@@ -361,6 +361,7 @@ plain("a raised basket's mount is drawn under its mark on the hole page; one in 
   const drawn = (over: object) => page({ raised: 3, mount: "pyramid", ...over }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1];
   plainExpect(drawn({})).toContain('stroke="#5e452d"');
   plainExpect(drawn({})).toContain('fill="#a39a86"');
+  plainExpect(drawn({ mountMaterial: "grass" })).toContain('stroke="#4d6b34"');
   plainExpect(drawn({ mountFill: "woodchips" })).toContain('fill="#7a5236"');
   plainExpect(drawn({ mountMaterial: "stone" })).not.toContain("fill-opacity");
   plainExpect(drawn({ mountMaterial: "stone", mountFill: "grass" })).toContain('stroke="#7d7a72"');

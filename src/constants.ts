@@ -47,13 +47,13 @@ export const BASKET_MOUNTS: Record<BasketMount, { label: string; height: number;
 export const MOUNT_ORDER: BasketMount[] = ["pole", "mound", "pyramid", "stump", "boulder", "platform", "hanging"];
 export const MOUNT_MATERIALS: Record<MountMaterial, { label: string; color: string }> = {
   timber: { label: "Wood", color: "#8a6a48" },
-  stone: { label: "Stone", color: "#a3a097" },
-  concrete: { label: "Concrete", color: "#c8c4ba" },
+  stone: { label: "Stone", color: "#8f8b82" },
+  concrete: { label: "Concrete", color: "#d6d3ca" },
   grass: { label: "Grass", color: "#7fa25a" },
 };
 export const MOUNT_FILLS: Record<MountFill, { label: string; color: string }> = {
-  slab: { label: "Capstone", color: "#a9a59b" },
-  gravel: { label: "Gravel", color: "#a39a86" },
+  slab: { label: "Capstone", color: "#b9b5ab" },
+  gravel: { label: "Gravel", color: "#9a8d70" },
   grass: { label: "Grass", color: "#7fa25a" },
   woodchips: { label: "Wood chips", color: "#7a5236" },
 };
@@ -79,16 +79,22 @@ export const mountWidthLabel = (m: BasketMount) => (m === "mound" || m === "pyra
 /** The mounts with a side to face: they turn (a mound, a stump and a pole are the same all round). */
 export const mountTurns = (b: Mounted) => { const m = mountOf(b); return m === "pyramid" || m === "boulder" || m === "platform" || m === "hanging"; };
 export const mountTiersOf = (b: Mounted) => Math.max(2, Math.min(5, Math.round(b.mountTiers ?? 3)));
+/** How square a grass pyramid's tiers are from above (a superellipse's power: the higher, the
+ * squarer its corners): turf has no sharp corners. The mesh and the grass blades share it. */
+export const PYRAMID_ROUND = 6;
 /** What can fill a pyramid's steps, by what its walls are (its usual first); none where it's all one material. */
 export const mountFills = (m: MountMaterial = "timber"): MountFill[] => (m === "timber" ? ["gravel", "grass", "woodchips"] : m === "stone" ? ["slab", "grass", "gravel", "woodchips"] : []);
 export const mountFillOf = (b: Mounted): MountFill | null => { const of = mountFills(b.mountMaterial); return b.mountFill && of.includes(b.mountFill) ? b.mountFill : of[0] ?? null; };
 /** A stepped pyramid's shape (ft): `width(i)` tier i's width at its foot (0: the bottom one), `th`
  * a tier's height, `wall` how thick its timbers or stones are round the fill (0: solid), `bank` how
- * far in a grass tier's side leans, `grassy` grass grows on its steps. The 3D pyramid, the map's
+ * far in a grass tier's side leans (a grass one's corners are rounded: PYRAMID_ROUND), `grassy`
+ * grass grows on its steps. The 3D pyramid, the map's
  * mark and the blades of grass on it (grass.ts) share this. */
 export const pyramidShape = (b: Mounted) => {
   const n = mountTiersOf(b), W = mountWidthOf(b), th = (b.raised ?? 0) / n, of = b.mountMaterial ?? "timber", fill = mountFillOf(b);
-  const lean = of === "grass" ? Math.min(0.4, th * 0.4) : 0, top = Math.min(W, 2.6 + 2 * lean), bank = Math.min(lean, (W - top) / (n - 1) / 4);
+  // (a grass one: a 2.6 ft top, then each tier a bank and a tread, the banks easy enough to mow)
+  const turf = of === "grass", run = Math.max(0, W - 2.6) / (2 * n);
+  const top = Math.min(W, 2.6 + (turf ? 2 * run : 0)), bank = turf ? Math.min(th * 0.9, run * 0.62) : 0;
   const wall = of === "timber" ? 0.5 : of === "stone" && fill !== "slab" ? 0.6 : 0;
   return { n, th, W, top, bank, wall, width: (i: number) => W - ((W - top) * i) / (n - 1), grassy: of === "grass" || fill === "grass" };
 };

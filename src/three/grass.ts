@@ -5,6 +5,7 @@
 // map: height and density) and its color (the course's colors, or the aerial photo's), so moving
 // a patch costs nothing. Past the patches the ground alone carries on, in the same colors.
 import * as THREE from "three";
+import { PYRAMID_ROUND } from "../constants";
 
 /** What grows where, painted from the course (see grassMaps). Heights in feet. */
 export const GRASS = {
@@ -111,7 +112,9 @@ float gHeight( vec2 p ) {
     if ( i >= uPyrN ) break;
     vec4 a = uPyrA[ i ], b = uPyrB[ i ], c = uPyrC[ i ];
     vec2 q = p - a.xy;
-    float dd = max( abs( q.x * a.z + q.y * a.w ), abs( q.y * a.z - q.x * a.w ) );
+    float ax = abs( q.x * a.z + q.y * a.w ), ay = abs( q.y * a.z - q.x * a.w );
+    // (a grass one's corners are rounded, as its turf is: constants' PYRAMID_ROUND)
+    float dd = c.z > 0.0 ? pow( pow( ax, ${PYRAMID_ROUND.toFixed(1)} ) + pow( ay, ${PYRAMID_ROUND.toFixed(1)} ), ${(1 / PYRAMID_ROUND).toFixed(5)} ) : max( ax, ay );
     if ( dd >= b.x ) continue;
     float up = 0.0;
     for ( int k = 0; k < 5; k++ ) {

@@ -3577,7 +3577,10 @@ export class CourseView {
       // there, the painted map or the photo: a mound is the lawn's own green, whatever the lawn's
       // is. The grass grows on it as on the ground: Grass.setMounds)
       const hsl = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 });
-      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.max(hsl.h, 0.28), hsl.s * 0.85, hsl.l * 0.8).multiplyScalar(0.45), roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide });
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.max(hsl.h, 0.28), hsl.s * 0.85, hsl.l * 0.8).multiplyScalar(0.45), roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide,
+        // (drawn after the ground's own layers, the hill shading and the map, though nothing shows through it: those
+        // float a hair over the ground and would shade its foot a second time, a grey line round it)
+        transparent: true, forceSinglePass: true });
       addGroundDetail(m, this.ground.detail);
       const ground = m.onBeforeCompile, key = m.customProgramCacheKey;
       m.onBeforeCompile = (shader, r) => {

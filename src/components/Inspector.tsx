@@ -950,7 +950,7 @@ function ItemInspector({ item, bare = false }: { item: CourseItem; bare?: boolea
                   <>
                     <Field label="Tiers"><Segmented label="Tiers" value={mountTiersOf(item)} onChange={v => set({ mountTiers: v === 3 ? undefined : v })} options={[2, 3, 4, 5].map(v => ({ value: v, label: String(v) }))} /></Field>
                     <Field label="Material"><ChipPick label="Material" testid="mount-material" value={item.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v, mountFill: undefined })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, ...MOUNT_MATERIALS[v] }))} /></Field>
-                    {mountFillOf(item) && <Field label="Fill"><ChipPick label="Fill" testid="mount-fill" value={mountFillOf(item)!} onChange={v => set({ mountFill: v === mountFills(item.mountMaterial)[0] ? undefined : v })} options={mountFills(item.mountMaterial).map(v => ({ value: v, ...MOUNT_FILLS[v] }))} /></Field>}
+                    {mountFillOf(item) && <Field label="Steps"><ChipPick label="Steps" testid="mount-fill" value={mountFillOf(item)!} onChange={v => set({ mountFill: v === mountFills(item.mountMaterial)[0] ? undefined : v })} options={mountFills(item.mountMaterial).map(v => ({ value: v, ...MOUNT_FILLS[v] }))} /></Field>}
                   </>
                 )}
                 {mount && BASKET_MOUNTS[mount].width && <Field label={mountWidthLabel(mount)}>{lenIn(mountWidthLabel(mount), Math.round(mountWidthOf(item) * 2) / 2, mountWidthMin(mount), 60, v => set({ mountWidth: Math.max(mountWidthMin(mount), v) }, false))}</Field>}

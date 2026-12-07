@@ -2,7 +2,7 @@
 // zone signs, benches, cans, kiosks and so on. Built from simple shapes; materials are shared.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, moundRise, mountFillOf, mountLengthOf, mountOf, mountTurns, mountWidthOf, pyramidShape } from "../constants";
+import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, moundRise, mountFillOf, mountLengthOf, mountOf, mountTurns, mountWidthOf, pyramidShape, PYRAMID_ROUND } from "../constants";
 import type { AmenityKind, BasketItem, RockItem, TeeItem } from "../types";
 import { createRock, rockShape } from "./rocks";
 import { builtMaterial } from "./structures";
@@ -402,16 +402,29 @@ const ftBox = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0,
   return mesh;
 };
 
-/** A square turf bank (ft): `a` its half-width at the bottom (`y0`), `b` at the top (`y1`). Lit
+/** A square turf bank with its tread (ft): `a` its half-width at the bottom (`y0`), `b` at the top (`y1`). Lit
  * a little more as the lawn round it is than as a block: its banks light and dark enough to show
  * its steps, its sunny side never glaring. */
 const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Material) => {
-  const geo = new THREE.CylinderGeometry(b * Math.SQRT2, a * Math.SQRT2, y1 - y0, 4, 1).toNonIndexed();
-  geo.rotateY(Math.PI / 4);
+  // (as turf lies: its corners rounded, see PYRAMID_ROUND, and its shoulder rolled over onto the tread)
+  const hgt = y1 - y0, s = Math.min(0.32, hgt * 0.35), dx = ((a - b) * s) / hgt;
+  const rings: [number, number][] = [[a, y0], [b + dx, y1 - s], [b + dx * 0.4, y1 - s * 0.36], [b - s * 0.3, y1 - s * 0.07], [Math.max(0.01, b - s * 0.9), y1], [0.01, y1]];
+  const N = 48, pos: number[] = [], idx: number[] = [];
+  for (const [hw, y] of rings) for (let k = 0; k < N; k++) {
+    const t = (k / N) * Math.PI * 2, c = Math.cos(t), sn = Math.sin(t);
+    const r = hw / Math.pow(Math.pow(Math.abs(c), PYRAMID_ROUND) + Math.pow(Math.abs(sn), PYRAMID_ROUND), 1 / PYRAMID_ROUND);
+    pos.push(r * c, y, r * sn);
+  }
+  for (let j = 0; j < rings.length - 1; j++) for (let k = 0; k < N; k++) {
+    const p = j * N + k, q = j * N + ((k + 1) % N);
+    idx.push(p, p + N, q, q, p + N, q + N);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
   geo.computeVertexNormals();
   const nor = geo.attributes.normal, v = new THREE.Vector3();
-  for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.62).add(new THREE.Vector3(0, 0.38, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
-  geo.translate(0, (y0 + y1) / 2, 0);
+  for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.55).add(new THREE.Vector3(0, 0.45, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
   return new THREE.Mesh(geo, m);
 };
 
@@ -426,7 +439,7 @@ const endGrain = () => mat("mount:endgrain", () => {
     g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 26; i++) {
       const r = 6 + i * 4.6 + lump(i, 2, 5) * 2.2;
-      g.strokeStyle = `rgba(82,58,36,${0.22 + 0.3 * lump(i, 7, 1)})`;
+      g.strokeStyle = `rgba(74,50,30,${0.4 + 0.4 * lump(i, 7, 1)})`;
       g.lineWidth = 0.8 + lump(i, 3, 9) * 1.6;
       g.beginPath();
       g.ellipse(128 + lump(i, 1, 1) * 3, 128 + lump(i, 4, 2) * 3, r, r * (0.94 + 0.08 * lump(i, 5, 5)), 0, 0, 7);
@@ -459,11 +472,14 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
   const add = <T extends THREE.Mesh>(o: T) => { o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
   const timber = builtMaterial("timber"), deck = builtMaterial("deck"), stone = builtMaterial("stone"), concrete = builtMaterial("concrete");
   const steel = std("#868d93", 0.48, 0.7);
+  // (the built concrete a shade down: in full sun a pale slab or footing glares)
+  const tinted = (key: string, color: string) => mat(key, () => { const m = (concrete as THREE.MeshStandardMaterial).clone(); m.color.set(color); m.userData.shared = true; return m; });
+  const poured = tinted("mount:poured", "#b9b6ae"), capstone = tinted("mount:capstone", "#a9a59b");
   const lawn = () => look?.grass ?? mat("mount:grass", () => new THREE.MeshLambertMaterial({ color: "#5d7a3c", side: THREE.DoubleSide }));
   if (kind === "pole") {
     add(cyl(BASKET.POLE_R, BASKET.POLE_R, h + 0.5, steel, 0, -0.5, 0, 14));
     // (its footing: a concrete collar at the ground, the sleeve the pole locks into)
-    add(cyl(0.62, 0.55, DEEP + 0.12, concrete, 0, -DEEP, 0, 20));
+    add(cyl(0.62, 0.55, DEEP + 0.12, poured, 0, -DEEP, 0, 20));
     add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.6, steel, 0, 0.05, 0, 14));
   } else if (kind === "mound") {
     // (a flat top for the basket, then an easy bell down to the ground and under it: see moundRise)
@@ -479,9 +495,13 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     o.castShadow = false;
   } else if (kind === "pyramid") {
     const s = pyramidShape(b), { n, th } = s, of = b.mountMaterial ?? "timber", filled = mountFillOf(b);
-    // (the built concrete a shade down: in full sun a pale slab this big glares)
-    const tinted = (key: string, color: string) => mat(key, () => { const m = (concrete as THREE.MeshStandardMaterial).clone(); m.color.set(color); m.userData.shared = true; return m; });
-    const poured = tinted("mount:poured", "#b9b6ae"), capstone = tinted("mount:capstone", "#a9a59b");
+    // (stone laid in courses a hand high, the same on every tier: the deck builder's wall stone, finer)
+    const coursed = mat("mount:coursed", () => {
+      const m = (stone as THREE.MeshStandardMaterial).clone();
+      if (m.map) { m.map = m.map.clone(); m.map.repeat.multiplyScalar(1.8); m.map.userData.shared = true; m.map.needsUpdate = true; }
+      m.userData.shared = true;
+      return m;
+    });
     // (what fills a wood or stone frame's steps: packed gravel, wood chips, or the lawn)
     const fill = filled === "grass" ? lawn() : filled === "woodchips" ? look?.woodchips ?? std("#7a5236", 1) : look?.gravel ?? std("#7b7468", 1);
     for (let i = 0; i < n; i++) {
@@ -494,14 +514,14 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       if (of === "concrete" || filled === "slab") {
         // (stone: each step capped with a slab a little proud of its wall; concrete poured, its own grey)
         const cap = of === "stone" ? Math.min(0.17, th * 0.3) : 0;
-        add(ftBox(w, th - cap + low, w, of === "stone" ? stone : poured, 0, y0 + (th - cap - low) / 2, 0));
+        add(ftBox(w, th - cap + low, w, of === "stone" ? coursed : poured, 0, y0 + (th - cap - low) / 2, 0));
         if (cap) add(ftBox(w + 0.14, cap, w + 0.14, capstone, 0, y0 + th - cap / 2, 0));
         continue;
       }
       // (landscape timbers about 6 in. square, laid in a square, each course lapping the one under it at the corners)
       const rows = of === "stone" ? 1 : Math.max(1, Math.round(th / 0.5)), rh = th / rows, t = s.wall, gap = of === "stone" ? 0 : 0.02;
       // (stone: a dry-laid wall round each step, as thick as a stone)
-      const wall = of === "stone" ? stone : timber;
+      const wall = of === "stone" ? coursed : timber;
       for (let r = 0; r < rows; r++) {
         const y = y0 + r * rh + rh / 2, under = r === 0 ? low : 0, lap = (i + r) % 2 === 0;
         for (const s of [-1, 1]) {
@@ -532,8 +552,8 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     cap.position.y = h - 0.01;
     cap.castShadow = false;
   } else if (kind === "boulder") {
-    // (one of the app's own rocks, a third of it in the ground, stretched so its top by the pole is at the basket's foot)
-    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: b.mountStone ?? "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.5, buried: 0.33, edges: 0.35, seed: b.mountSeed ?? 1 + Math.round(lump(W, h, 3) * 60) };
+    // (one of the app's own rocks, well into the ground so the grass laps up it, stretched so its top by the pole is at the basket's foot)
+    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: b.mountStone ?? "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.75, buried: 0.44, edges: 0.35, seed: b.mountSeed ?? 1 + Math.round(lump(W, h, 3) * 60) };
     const pos = rockShape(it, 0.42).attributes.position;
     let top = 0;
     for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i), pos.getZ(i)) < Math.max(0.5, W * 0.1)) top = Math.max(top, pos.getY(i));

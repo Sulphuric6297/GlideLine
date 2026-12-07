@@ -780,7 +780,7 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("button", { name: /Height/ }).first()).toBeVisible();
   });
 
-  test("a pyramid's Material and Fill on a phone: picked from the bar", async ({ page }) => {
+  test("a pyramid's Material and Steps on a phone: picked from the bar", async ({ page }) => {
     await blankCourse(page);
     await page.evaluate(() => (window as any).__dgActions.addHole({ x: 400, y: 600 }, { x: 800, y: 600 }, "blue"));
     const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
@@ -796,7 +796,7 @@ test.describe("on a phone", () => {
     await page.getByTestId("mount-material").getByRole("radio", { name: "Stone" }).tap();
     expect((await basket()).mountMaterial).toBe("stone");
     await page.keyboard.press("Escape");
-    await open(/Fill/);
+    await open(/Steps/);
     await page.getByTestId("mount-fill").getByRole("radio", { name: "Grass" }).tap();
     expect((await basket()).mountFill).toBe("grass");
   });
