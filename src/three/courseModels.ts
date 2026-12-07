@@ -7,6 +7,7 @@ import type { AmenityKind, BasketItem, RockItem, TeeItem } from "../types";
 import { createRock, rockShape } from "./rocks";
 import { builtMaterial } from "./structures";
 import { barkMaterial } from "./treeKit";
+import { ezBarkMaps } from "./ezShapes";
 
 const mats = new Map<string, THREE.Material>();
 const mat = (key: string, make: () => THREE.Material) => {
@@ -428,36 +429,109 @@ const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Materia
   return new THREE.Mesh(geo, m);
 };
 
-/** A stump's cut top: rings round its heart, a check or two. */
+/** A stump's cut top, as a sawn trunk's is: pale sapwood round darker heartwood, rings a little off
+ * center and off round, an oak's pale rays, checks out from the pith and in from the bark, the
+ * saw's marks, grey where it has weathered, and its bark round it. Drawn to the picture's edge:
+ * the top's outline is the trunk's own, and the picture is stretched to it. */
 let endGrainTex: THREE.Texture | null = null;
+const END_WOOD = 0.94;
 const endGrain = () => mat("mount:endgrain", () => {
   if (!endGrainTex && typeof document !== "undefined") {
-    const c = document.createElement("canvas");
-    c.width = c.height = 256;
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#a88a63";
-    g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 26; i++) {
-      const r = 6 + i * 4.6 + lump(i, 2, 5) * 2.2;
-      g.strokeStyle = `rgba(74,50,30,${0.4 + 0.4 * lump(i, 7, 1)})`;
-      g.lineWidth = 0.8 + lump(i, 3, 9) * 1.6;
+    const S = 512, C = S / 2, c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d")!, px = C + 26, py = C - 17, TAU = Math.PI * 2;
+    // (a ring `f` of the way out: round the pith at first, round the trunk's middle by the bark)
+    const ring = (f: number) => {
       g.beginPath();
-      g.ellipse(128 + lump(i, 1, 1) * 3, 128 + lump(i, 4, 2) * 3, r, r * (0.94 + 0.08 * lump(i, 5, 5)), 0, 0, 7);
-      g.stroke();
+      for (let i = 0; i <= 120; i++) {
+        const a = (i / 120) * TAU, k = 1 + f * (0.03 * Math.sin(2 * a + 0.7) + 0.02 * Math.sin(3 * a + 2.1) + 0.01 * Math.sin(5 * a + 4));
+        const x = px + (C - px) * f + Math.cos(a) * C * f * k, y = py + (C - py) * f + Math.sin(a) * C * f * k;
+        if (i) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.closePath();
+    };
+    g.fillStyle = "#43362b";
+    g.fillRect(0, 0, S, S);
+    // (the bark's own furrows, seen end on)
+    for (let i = 0; i < 220; i++) {
+      const a = lump(i, 1, 7) * TAU, r0 = C * (END_WOOD - 0.01), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
+      g.strokeStyle = i % 3 ? "rgba(22,16,12,.5)" : "rgba(124,104,86,.4)";
+      g.lineWidth = 1 + lump(i, 5, 5) * 2.2;
+      g.beginPath(); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a + 0.02) * r1, C + Math.sin(a + 0.02) * r1); g.stroke();
     }
-    g.strokeStyle = "rgba(50,34,20,.55)";
-    for (const a of [0.6, 2.9, 4.4]) { g.lineWidth = 1.6; g.beginPath(); g.moveTo(128 + Math.cos(a) * 8, 128 + Math.sin(a) * 8); g.lineTo(128 + Math.cos(a + 0.05) * 96, 128 + Math.sin(a + 0.05) * 96); g.stroke(); }
-    // (weathered grey toward the bark)
-    const edge = g.createRadialGradient(128, 128, 70, 128, 128, 128);
-    edge.addColorStop(0, "rgba(90,84,76,0)");
-    edge.addColorStop(1, "rgba(90,84,76,.55)");
+    ring(END_WOOD);
+    g.fillStyle = "#c4a67b";
+    g.fill();
+    g.save();
+    ring(END_WOOD);
+    g.clip();
+    // (heartwood: darker, its edge soft)
+    for (let i = 0; i < 7; i++) { ring(0.68 - i * 0.03); g.fillStyle = "rgba(122,84,50,.2)"; g.fill(); }
+    // (a year's ring: its late wood a dark line, the years uneven; tighter toward the bark)
+    for (let f = 0.02, i = 0; f < END_WOOD; i++) {
+      ring(f);
+      g.strokeStyle = `rgba(82,56,32,${0.2 + 0.42 * lump(i, 7, 1)})`;
+      g.lineWidth = 0.7 + lump(i, 3, 9) * 1.6;
+      g.stroke();
+      f += (0.011 + 0.024 * lump(i, 5, 2)) * (f < 0.35 ? 1.35 : f > 0.75 ? 0.7 : 1);
+    }
+    // (rays: fine pale lines out across the rings)
+    for (let i = 0; i < 170; i++) {
+      const a = lump(i, 1, 3) * TAU, r0 = C * (0.06 + 0.55 * lump(i, 2, 4)), r1 = Math.min(C * 0.8, r0 + C * (0.06 + 0.26 * lump(i, 6, 6)));
+      g.strokeStyle = "rgba(232,212,170,.17)";
+      g.lineWidth = 0.9;
+      g.beginPath(); g.moveTo(px + Math.cos(a) * r0, py + Math.sin(a) * r0); g.lineTo(px + Math.cos(a) * r1, py + Math.sin(a) * r1); g.stroke();
+    }
+    // (the saw's marks: faint, nearly straight, all one way)
+    for (let i = 0; i < 34; i++) {
+      const y = i * 16 + lump(i, 8, 8) * 9;
+      g.strokeStyle = `rgba(66,46,28,${0.05 + 0.07 * lump(i, 9, 2)})`;
+      g.lineWidth = 1 + lump(i, 4, 4) * 2;
+      g.beginPath(); g.moveTo(0, y); g.quadraticCurveTo(C, y + 14 + lump(i, 2, 9) * 8, S, y + 5); g.stroke();
+    }
+    // (weathered: grey in patches, greyer toward the bark)
+    for (let i = 0; i < 16; i++) {
+      const x = lump(i, 3, 1) * S, y = lump(i, 1, 6) * S, r = 40 + lump(i, 7, 7) * 90, w = g.createRadialGradient(x, y, 0, x, y, r);
+      w.addColorStop(0, `rgba(152,146,136,${0.1 + 0.14 * lump(i, 2, 2)})`);
+      w.addColorStop(1, "rgba(152,146,136,0)");
+      g.fillStyle = w;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    const edge = g.createRadialGradient(C, C, C * 0.55, C, C, C * END_WOOD);
+    edge.addColorStop(0, "rgba(112,106,96,0)");
+    edge.addColorStop(1, "rgba(112,106,96,.38)");
     g.fillStyle = edge;
-    g.fillRect(0, 0, 256, 256);
+    g.fillRect(0, 0, S, S);
+    // (checks: opened as it dried, widest where they start, none straight)
+    const check = (x: number, y: number, a: number, len: number, wide: number) => {
+      const steps = 14;
+      for (let k = 0; k < steps; k++) {
+        const t = k / steps, bend = a + 0.16 * Math.sin(k * 1.7 + a * 5), nx = x + Math.cos(bend) * (len / steps), ny = y + Math.sin(bend) * (len / steps);
+        g.strokeStyle = "rgba(30,20,12,.9)";
+        g.lineWidth = Math.max(0.5, wide * (1 - t));
+        g.lineCap = "round";
+        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        x = nx; y = ny;
+      }
+    };
+    for (const [a, len, wide] of [[0.5, 0.74, 4.2], [2.75, 0.5, 3.2], [4.35, 0.62, 3.6], [5.6, 0.3, 2.2]]) check(px, py, a, C * len, wide);
+    for (let i = 0; i < 7; i++) { const a = lump(i, 4, 9) * TAU, r = C * (END_WOOD - 0.01); check(C + Math.cos(a) * r, C + Math.sin(a) * r, a + Math.PI, C * (0.1 + 0.16 * lump(i, 6, 1)), 2.6); }
+    g.restore();
+    // (where bark meets wood: a dark line)
+    ring(END_WOOD);
+    g.strokeStyle = "rgba(34,24,16,.85)";
+    g.lineWidth = 3.5;
+    g.stroke();
+    // (the wood's own grain: no two specks alike)
+    const img = g.getImageData(0, 0, S, S), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const k = (lump(i, 1, 2) - 0.5) * 22; d[i] += k; d[i + 1] += k; d[i + 2] += k; }
+    g.putImageData(img, 0, 0);
     endGrainTex = new THREE.CanvasTexture(c);
     endGrainTex.colorSpace = THREE.SRGBColorSpace;
+    endGrainTex.anisotropy = 8;
     endGrainTex.userData.shared = true;
   }
-  return new THREE.MeshStandardMaterial({ color: endGrainTex ? 0xffffff : "#a88a63", map: endGrainTex, roughness: 0.9 });
+  return new THREE.MeshStandardMaterial({ color: endGrainTex ? 0xffffff : "#a88a63", map: endGrainTex, bumpMap: endGrainTex, bumpScale: 1.6, roughness: 0.94 });
 });
 
 /** What a raised basket stands on (ft, the ground at 0, its top at the basket's foot): a longer
@@ -539,25 +613,72 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       if (w > 2 * t + 0.1) { const top2 = add(box(w - 2 * t + 0.02, th + low, w - 2 * t + 0.02, fill, 0, y0 + (th - low) / 2 - 0.05, 0)); top2.castShadow = false; }
     }
   } else if (kind === "stump") {
-    // (wider at the ground where its roots flare, a little out of round)
-    const r = W / 2, pts = [[1.42, -DEEP], [1.38, -0.2], [1.2, 0.12], [1.04, 0.5], [0.95, h * 0.55], [0.9, h]].map(([k, y]) => new THREE.Vector2(r * k, Math.min(h, y)));
-    const geo = new THREE.LatheGeometry(pts, 26), pos = geo.attributes.position, uv = geo.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i), a = Math.atan2(z, x), y = pos.getY(i), low = 1 - Math.min(1, Math.max(0, y / Math.max(0.6, h * 0.5)));
-      // (five root flares at the ground, fading up the trunk; small bumps all the way)
-      const k = 1 + 0.16 * low * Math.max(0, Math.cos(a * 5 + 0.8)) + 0.035 * Math.sin(a * 3 + 1.1) + 0.02 * Math.sin(a * 7);
-      pos.setXYZ(i, x * k, y, z * k);
-      uv.setXY(i, uv.getX(i) * 3, (y + DEEP) / 3.5);
+    // (a tree's own trunk, cut off: the trees' photographed bark, laid as big as on a grown oak; a
+    // little out of round all the way up; at the ground its roots flare, each its own size and place)
+    const r = W / 2, N = 64, TAU = Math.PI * 2, maps = ezBarkMaps("oak");
+    const rootN = 4 + Math.round(lump(W, h, 1) * 2);
+    const roots = Array.from({ length: rootN }, (_, i) => ({ a: ((i + 0.15 + 0.7 * lump(W, i, 2)) / rootN) * TAU, s: 0.45 + 0.55 * lump(h, i, 3), w: 0.34 + 0.2 * lump(W + h, i, 4) }));
+    const F = Math.min(h * 0.8, Math.max(0.55, r * 0.6));
+    const out = (a: number, y: number) => {
+      const e = Math.min(1.2, Math.max(0, 1 - y / F));
+      let root = 0;
+      for (const o of roots) { let d = Math.abs(a - o.a) % TAU; if (d > Math.PI) d = TAU - d; root = Math.max(root, o.s * Math.exp(-(d * d) / (o.w * o.w))); }
+      const round = 1 + 0.035 * Math.sin(2 * a + 1.3) + 0.022 * Math.sin(3 * a + 0.4) + 0.007 * Math.sin(9 * a + 2);
+      return r * (0.9 + 0.05 * Math.min(1, Math.max(0, 1 - y / h))) * round * (1 + e * e * (0.07 + 0.24 * root));
+    };
+    // (on a grown oak the bark's picture goes once round about 6.5 ft of trunk and about 1.9 ft up it,
+    // turned over at each join: the same here, counted down from the cut)
+    const TILE = 1.9, around = Math.max(1, Math.round((TAU * r) / 6.5));
+    const ys = [-DEEP, -0.6, -0.2, 0, F * 0.2, F * 0.4, F * 0.6, F * 0.8, F];
+    for (let y = F + 0.4; y < h - 0.05; y += 0.4) ys.push(y);
+    for (let y = h - TILE; y > -DEEP; y -= TILE) ys.push(y);
+    ys.push(h);
+    const levels = [...new Set(ys.filter(y => y <= h).map(y => Math.round(y * 1000) / 1000))].sort((p, q) => p - q);
+    const pos: number[] = [], uvs: number[] = [], col: number[] = [], idx: number[] = [];
+    for (const y of levels) for (let k = 0; k <= N; k++) {
+      const a = (k / N) * TAU, d = out(a, y), m = (h - y) / TILE, lit = 0.6 + 0.4 * Math.min(1, Math.max(0, y / 1.1));
+      pos.push(Math.cos(a) * d, y, Math.sin(a) * d);
+      uvs.push((k / N) * around, 1 - Math.abs((m % 2) - 1));
+      // (damp and dark by the ground, as a trunk's foot is)
+      col.push(lit, lit, lit);
     }
+    for (let j = 0; j < levels.length - 1; j++) for (let k = 0; k < N; k++) {
+      const p = j * (N + 1) + k, q = p + N + 1;
+      idx.push(p, q, p + 1, p + 1, q, q + 1);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
     geo.computeVertexNormals();
-    // (the bark takes each point's own shade, as a tree's does: darker toward the ground)
-    const shade = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) shade.fill(0.72 + 0.28 * Math.min(1, Math.max(0, pos.getY(i) / Math.max(0.5, h))), i * 3, i * 3 + 3);
-    geo.setAttribute("color", new THREE.BufferAttribute(shade, 3));
-    add(new THREE.Mesh(geo, barkMaterial()));
-    const cap = add(new THREE.Mesh(new THREE.CircleGeometry(r * 0.91, 26).rotateX(-Math.PI / 2), endGrain()));
-    cap.position.y = h - 0.01;
+    // (no crease where the bark's picture comes round to its start)
+    const nor = geo.attributes.normal, v = new THREE.Vector3(), w = new THREE.Vector3();
+    for (let j = 0; j < levels.length; j++) {
+      const p = j * (N + 1), q = p + N;
+      v.fromBufferAttribute(nor, p).add(w.fromBufferAttribute(nor, q)).normalize();
+      nor.setXYZ(p, v.x, v.y, v.z); nor.setXYZ(q, v.x, v.y, v.z);
+    }
+    const bark = maps
+      // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
+      ? mat("mount:stumpbark", () => new THREE.MeshPhongMaterial({ map: maps.map, normalMap: maps.normalMap, aoMap: maps.aoMap, shininess: 2, color: "#d6ccc0", vertexColors: true, transparent: true, forceSinglePass: true }))
+      : barkMaterial();
+    add(new THREE.Mesh(geo, bark));
+    // (its cut top: to the trunk's own outline there, its bark round it)
+    const tp: number[] = [0, h, 0], tu: number[] = [0.5, 0.5], ti: number[] = [];
+    for (let k = 0; k <= N; k++) { const a = (k / N) * TAU, d = out(a, h); tp.push(Math.cos(a) * d, h, Math.sin(a) * d); tu.push(0.5 + 0.5 * Math.cos(a), 0.5 + 0.5 * Math.sin(a)); }
+    for (let k = 1; k <= N; k++) ti.push(0, k + 1, k);
+    const top = new THREE.BufferGeometry();
+    top.setAttribute("position", new THREE.Float32BufferAttribute(tp, 3));
+    top.setAttribute("uv", new THREE.Float32BufferAttribute(tu, 2));
+    top.setIndex(ti);
+    top.computeVertexNormals();
+    const cap = add(new THREE.Mesh(top, endGrain()));
     cap.castShadow = false;
+    // (the pole's foot: a steel plate lagged down to the wood, the pole in its collar)
+    add(cyl(0.34, 0.34, 0.035, steel, 0, h, 0, 24));
+    add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.3, steel, 0, h, 0, 14));
+    for (let k = 0; k < 4; k++) { const a = (k + 0.5) * (Math.PI / 2); add(cyl(0.035, 0.035, 0.03, steel, Math.cos(a) * 0.26, h + 0.03, Math.sin(a) * 0.26, 6)); }
   } else if (kind === "boulder") {
     // (one of the app's own rocks, well into the ground so the grass laps up it, stretched so its top by the pole is at the basket's foot)
     const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: b.mountStone ?? "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.75, buried: 0.44, edges: 0.35, seed: b.mountSeed ?? 1 + Math.round(lump(W, h, 3) * 60) };
