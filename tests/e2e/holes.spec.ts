@@ -1,5 +1,5 @@
 import { test as plainHoles, expect as plainHolesExpect } from "@playwright/test";
-import { test, expect, addHole, blankCourse, clickPlan, course, drag, editorState, handleCenter, screenOf, settled } from "./fixtures";
+import { test, expect, addHole, blankCourse, clickPlan, course, drag, editorState, handleCenter, planAt, screenOf, settled } from "./fixtures";
 import { createTee, newHole, teeLines, walkEnds, WALK_OUT_FT } from "../../src/lib/course";
 import { createTeePad, fitTeePad } from "../../src/three/courseModels";
 import * as THREE from "three";
@@ -688,12 +688,15 @@ test("a click on what a basket stands on picks the basket: its mound, well out f
   const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
   await page.keyboard.press("Escape");
   const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
-  // (12 ft to the side of the pole, off the throw line)
-  const at = await screenOf(page, 800, 612);
+  // (well to the side of the pole, off the throw line: past where a basket's own mark is picked)
+  const pole = await screenOf(page, 800, 600);
+  const at = { x: pole.x, y: pole.y + 34 };
+  const feet = Math.abs((await planAt(page, at.x, at.y)).y - 600);
+  expect(feet).toBeLessThan(26);
   await page.mouse.click(at.x, at.y);
   expect((await editorState(page)).selectedId).not.toBe(id);
   await page.keyboard.press("Escape");
-  await page.evaluate(b => (window as any).__dgStore.getState().change((d: any) => ({ items: d.items.map((i: any) => (i.id === b ? { ...i, mount: "mound", raised: 4, mountWidth: 30 } : i)) }), false), id);
+  await page.evaluate(([b, w]) => (window as any).__dgStore.getState().change((d: any) => ({ items: d.items.map((i: any) => (i.id === b ? { ...i, mount: "mound", raised: 4, mountWidth: w } : i)) }), false), [id, Math.min(60, feet * 2 + 8)] as const);
   await settled(page);
   await page.mouse.click(at.x, at.y);
   expect((await editorState(page)).selectedId).toBe(id);
@@ -705,7 +708,7 @@ test.describe("on a phone", () => {
     await blankCourse(page);
     await page.evaluate(() => (window as any).__dgActions.addHole({ x: 400, y: 600 }, { x: 800, y: 600 }, "blue"));
     const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
-    await page.evaluate(b => (window as any).__dgActions.select(b), id);
+    await page.evaluate(b => { (window as any).__dgEditor().set({ tool: "select" }); (window as any).__dgActions.select(b); }, id);
     const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
     await page.getByRole("button", { name: /Mount/ }).first().tap();
     const picker = page.getByTestId("basket-mount");
