@@ -14,7 +14,7 @@ import { HOLE_PAGES, renderHolePage, type HolePageSize } from "../lib/holePage";
 import { PRICE_LABELS, fmtConcrete, holeGeoJSON, holesCsv, partsCsv, partsList, priceOf, stakeOutCsv, toGPX, toGeoJSON, toKML, type PriceKey } from "../lib/exports";
 import { canvasBlob, pdfFromPages, pdfPage, pngUnder, printDpi, svgToCanvas } from "../lib/raster";
 import { courseStats, holeStats } from "../lib/holeStats";
-import { holeLabel, holeNumber, mapLayoutOf } from "../lib/course";
+import { holeLabel, holeNumber, layoutsOf, mapLayoutOf } from "../lib/course";
 import { VIDEO_SIZES, VIDEO_HOLD, type VideoResolution } from "../lib/video";
 import { autoSeconds, flightClock, flyoverOf, keySeconds } from "../lib/flight";
 import { changeDoc, getDoc, useCourse, useEditor } from "../state/course";
@@ -26,7 +26,7 @@ import { toast } from "../state/toast";
 import type { CourseDoc, Layout, PaperSize } from "../types";
 import { TeePadsControl, ownLevelOf, teeShowOf, teeShowOptions, type TeeSettings } from "./OtherTees";
 import { getView } from "../state/view";
-import { pickLayout, select } from "../state/actions";
+import { keepTeeLayouts, pickLayout, pickMapLayout, select } from "../state/actions";
 import { TEE_LEVELS } from "../constants";
 import { reliefOf } from "./useRelief";
 import { canopyFor } from "../lib/forest";
@@ -39,9 +39,10 @@ const svgBlob = (svg: string) => new Blob([svg], { type: "image/svg+xml" });
 const two = (i: number) => String(i).padStart(2, "0");
 /** The layouts picked for an export: every one, the ones picked, or (none picked) `current`. */
 const chosen = (d: CourseDoc, picked: LayoutPicks, current: string): Layout[] => {
-  if (picked === "all") return d.layouts;
-  const ls = d.layouts.filter(l => picked.includes(l.id));
-  return ls.length ? ls : d.layouts.filter(l => l.id === current).slice(0, 1);
+  const every = layoutsOf(d);
+  if (picked === "all") return every;
+  const ls = every.filter(l => picked.includes(l.id));
+  return ls.length ? ls : every.filter(l => l.id === current).slice(0, 1);
 };
 /** The course as each layout picked plays it (more than one: each with its name, for its folder),
  * or as the one picked plays it: what a sign or page is made from. */
@@ -127,16 +128,17 @@ function LayoutsPick({ picked, onPick, label, testid, forMap }: { picked: Layout
   const current = forMap ? mapLayoutOf(doc).id : doc.activeLayout;
   const all = picked === "all", ids = chosen(doc, picked, current).map(l => l.id);
   // (the preview: the course map's main layout, or the one Design is on)
-  const show = (id: string) => (forMap ? setStyle({ mapLayout: id }) : pickLayout(id));
+  const show = (id: string) => (forMap ? pickMapLayout(id) : pickLayout(id));
+  const every = layoutsOf(doc);
   const toggle = (id: string) => {
     // (from All: just the one tapped, as the hole chips go)
     const from = all ? [] : ids, next = from.includes(id) ? from.filter(x => x !== id) : [...from, id];
     if (!next.length) return;
-    onPick(next.length === doc.layouts.length ? "all" : next);
+    onPick(next.length === every.length ? "all" : next);
     show(next.includes(id) ? id : next[0]);
   };
-  const rows = [{ id: "all", label: menu ? `All ${doc.layouts.length} layouts` : `All ${doc.layouts.length}`, on: all, color: undefined as string | undefined, click: () => onPick("all") },
-    ...doc.layouts.map(l => ({ id: l.id, label: l.name, on: ids.includes(l.id), color: TEE_LEVELS[l.tee].color, click: () => toggle(l.id) }))];
+  const rows = [{ id: "all", label: menu ? `All ${every.length} layouts` : `All ${every.length}`, on: all, color: undefined as string | undefined, click: () => { keepTeeLayouts(); onPick("all"); } },
+    ...every.map(l => ({ id: l.id, label: l.name, on: ids.includes(l.id), color: TEE_LEVELS[l.tee].color, click: () => toggle(l.id) }))];
   if (menu) return (
     <div className="flex flex-col gap-0.5" role="group" aria-label={label} data-testid={testid}>
       {rows.map(r => (
@@ -241,14 +243,14 @@ function useThings(): Thing[] {
   const pageSize: HolePageSize = doc.style.holePageSize ?? "letter";
   const one = (id: string) => complete.find(h => h.id === id) ?? null;
   const signHole = one(pick.signHoles), pageHole = one(pick.pageHoles);
-  const multi = doc.layouts.length > 1;
+  const everyLayout = layoutsOf(doc), multi = everyLayout.length > 1;
   // (the layouts each is made for, and whether that's more than one: a file or folder for each)
   const signLs = chosen(doc, pick.signLayouts, doc.activeLayout), pageLs = chosen(doc, pick.pageLayouts, doc.activeLayout), mapLs = chosen(doc, pick.mapLayouts, mapLayoutOf(doc).id);
   const cardLs = chosen(doc, pick.cardLayouts, doc.activeLayout);
   const signEach = signLs.length > 1, pageEach = pageLs.length > 1, mapEach = mapLs.length > 1, cardEach = cardLs.length > 1;
   const cardFormats: { value: "pdf" | "svg" | "zip"; label: string }[] = cardEach ? [{ value: "pdf", label: "PDF" }, { value: "zip", label: "SVGs (ZIP)" }] : [{ value: "pdf", label: "PDF" }, { value: "svg", label: "SVG" }];
   const cardFmt = cardFormats.some(o => o.value === pick.cardFormat) ? pick.cardFormat : "pdf";
-  const namesOf = (picked: LayoutPicks, ls: Layout[]) => (picked === "all" ? `All ${doc.layouts.length}` : ls.map(l => l.name).join(", "));
+  const namesOf = (picked: LayoutPicks, ls: Layout[]) => (picked === "all" ? `All ${everyLayout.length}` : ls.map(l => l.name).join(", "));
   // (several things have more than one hole's tees: the tee choices, where a tee shows at all)
   const anyTees = doc.items.some(i => i.type === "tee");
   // (the course map: its own layout's; a map for each layout comes as one PDF or a ZIP of pictures)
@@ -493,7 +495,7 @@ function useThings(): Thing[] {
   const signFormats = sheetFormats(!!signHole && !signEach), signFmt = formatOf(pick.signFormat, signFormats);
   const pageFormats = sheetFormats(!!pageHole && !pageEach, true), pageFmt = formatOf(pick.pageFormat, pageFormats);
   const signCount = (signHole ? 1 : n) * signLs.length, pageCount = (pageHole ? 1 : n) * pageLs.length;
-  const forLayout = (picked: LayoutPicks, ls: Layout[]) => (multi ? ` · ${picked === "all" ? `all ${doc.layouts.length} layouts` : ls.map(l => l.name).join(", ")}` : "");
+  const forLayout = (picked: LayoutPicks, ls: Layout[]) => (multi ? ` · ${picked === "all" ? `all ${everyLayout.length} layouts` : ls.map(l => l.name).join(", ")}` : "");
   const fmtName = (f: string) => (f === "zip" ? "pictures" : f.toUpperCase());
   // (a hole picked: the preview shows its sign or page)
   const holeTo = (key: "signHoles" | "pageHoles", tab: "sign" | "page") => (id: string) => {

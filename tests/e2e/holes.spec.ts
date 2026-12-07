@@ -148,22 +148,28 @@ test("another tee and pin for a hole, and layouts pick between them", async ({ p
   expect(doc.items.filter((i: any) => i.type === "basket").map((b: any) => b.position).sort()).toEqual(["A", "B"]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("hole-row")).toContainText("400 ft");
-  // (one layout: no switcher above the holes)
-  await expect(page.getByTestId("layout-picker")).toHaveCount(0);
-  // A red layout to pin B
+  // (every tee color has its layout: Blue and Red to pick above the holes, kept with the course
+  // once one is picked)
+  const picker = page.getByTestId("holes-column").getByRole("radiogroup", { name: "Layout" });
+  await expect(picker.getByRole("radio")).toHaveCount(2);
+  await expect(picker.getByRole("radio").nth(0)).toHaveAttribute("aria-checked", "true");
+  expect((await course(page)).layouts.map((l: any) => l.name)).toEqual(["Main"]);
+  await picker.getByRole("radio", { name: "Red" }).click();
+  const kept = await course(page);
+  expect(kept.layouts.map((l: any) => [l.name, l.tee, l.pin])).toEqual([["Blue", "blue", "A"], ["Red", "red", "A"]]);
+  // (the course map keeps the layout it showed)
+  expect(kept.style.mapLayout).toBe("layout-main");
+  // The red layout to pin B
   // (the course's totals open its layouts)
   await page.getByTestId("course-totals-button").click();
   await page.getByRole("button", { name: "Edit layouts" }).click();
-  await page.getByRole("button", { name: "Add a layout" }).click();
   const editor = page.getByTestId("layout-editor");
   const last = editor.locator("> div").last();
-  await last.getByRole("radiogroup", { name: "Layout tees" }).getByRole("radio", { name: "Red" }).click();
   await last.getByRole("radiogroup", { name: "Layout pins" }).getByRole("radio", { name: "B", exact: true }).click();
   // Red tee at 500 to pin B at (850, 650): about 354 ft
   await expect(page.getByTestId("hole-row")).toContainText("354 ft");
   // Two layouts: the switcher at the top of the holes column, the one worked on picked
   await page.getByRole("button", { name: "Done" }).click();
-  const picker = page.getByTestId("holes-column").getByRole("radiogroup", { name: "Layout" });
   await expect(picker.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true");
   // (its tees to the fore: the blue one, only the other layout's, a faint dot; new tees red)
   await page.keyboard.press("Escape");
@@ -173,8 +179,8 @@ test("another tee and pin for a hole, and layouts pick between them", async ({ p
   await expect(page.locator(`.dg-tee[data-item-id="${blueTee}"]`)).toHaveClass(/(^| )off( |$)/);
   await expect(page.locator(`.dg-tee[data-item-id="${redTee}"]`)).not.toHaveClass(/(^| )off( |$)/);
   expect(await page.evaluate(() => (window as any).__dgEditor().teeLevel)).toBe("red");
-  // Back to Main: blue to the fore, 400 ft again
-  await picker.getByRole("radio", { name: "Main" }).click();
+  // Back to Blue: blue to the fore, 400 ft again
+  await picker.getByRole("radio", { name: "Blue" }).click();
   await expect(page.getByTestId("hole-row")).toContainText("400 ft");
   await expect(page.locator(`.dg-tee[data-item-id="${redTee}"]`)).toHaveClass(/(^| )off( |$)/);
   await expect(page.locator(`.dg-tee[data-item-id="${blueTee}"]`)).not.toHaveClass(/(^| )off( |$)/);

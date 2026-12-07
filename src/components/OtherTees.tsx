@@ -3,12 +3,12 @@
 // controls on the course map, the tee signs, the hole pages and Export, on a computer and a phone.
 import { useContext } from "react";
 import { TEE_ORDER } from "../constants";
-import { mapLayoutOf, activeLayout } from "../lib/course";
+import { mapLayoutOf, activeLayout, layoutsOf } from "../lib/course";
 import { mainLevelOf, teeColorOf } from "../lib/mapSvg";
 import { Lock } from "lucide-react";
 import { teeName } from "../lib/teeSign";
-import { pickLayout } from "../state/actions";
-import { changeDoc, useCourse } from "../state/course";
+import { pickLayout, pickMapLayout } from "../state/actions";
+import { useCourse } from "../state/course";
 import type { CourseDoc, OtherTees, TeeLevel } from "../types";
 import { ChipPick, chipCls, Field, FOCUS, MenuRows, Slider, Toggle } from "./ui";
 
@@ -89,13 +89,15 @@ export function TeePadsPick({ forMap, t, fade, onSet, onFade, lengths, testid }:
   const doc = useCourse(c => c.doc);
   const layout = forMap ? mapLayoutOf(doc) : activeLayout(doc);
   if (!doc.items.some(i => i.type === "tee")) return null;
-  const pick = (id: string) => (forMap ? changeDoc(d => ({ style: { ...d.style, mapLayout: id } })) : pickLayout(id));
+  const pick = (id: string) => (forMap ? pickMapLayout(id) : pickLayout(id));
+  // (every tee has its layout: a sign or page is its tee's by picking it here)
+  const all = layoutsOf(doc);
   return (
     <div data-testid={testid}>
-      {doc.layouts.length > 1 && (
+      {all.length > 1 && (
         <Field label={forMap ? "Main layout" : "Layout"} hint={forMap ? "Drawn on top, with the distances. The other tees' lines join it." : undefined}>
           <ChipPick label={forMap ? "Main layout" : "Layout"} testid={forMap ? "map-layout" : `${testid}-layout`} value={layout?.id ?? ""} onChange={pick}
-            options={doc.layouts.map(l => ({ value: l.id, label: l.name, color: teeColorOf(doc.style, l.tee) }))} />
+            options={all.map(l => ({ value: l.id, label: l.name, color: teeColorOf(doc.style, l.tee) }))} />
         </Field>
       )}
       <Field label="Tees" help="other-tees">
