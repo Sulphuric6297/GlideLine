@@ -712,16 +712,16 @@ test("each mount's own settings: a platform's width and length, a boulder's ston
   await expect(insp.getByTestId("turn-shape")).toHaveCount(0);
   // A platform: as wide and as long as asked, and it turns
   await insp.getByTestId("basket-mount-platform").click();
-  await insp.getByLabel("Width").fill("8");
-  await insp.getByLabel("Width").press("Enter");
-  await insp.getByLabel("Length").fill("14");
-  await insp.getByLabel("Length").press("Enter");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("8");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).press("Enter");
+  await insp.getByRole("spinbutton", { name: "Length", exact: true }).fill("14");
+  await insp.getByRole("spinbutton", { name: "Length", exact: true }).press("Enter");
   expect(await basket()).toMatchObject({ mount: "platform", mountWidth: 8, mountLength: 14 });
   await insp.getByRole("button", { name: "Turn right 90°" }).click();
   expect((await basket()).rotation).toBe(90);
   // A boulder: its stone, another shape of the same size, and it turns
   await insp.getByTestId("basket-mount-boulder").click();
-  await expect(insp.getByLabel("Length")).toHaveCount(0);
+  await expect(insp.getByRole("spinbutton", { name: "Length", exact: true })).toHaveCount(0);
   await insp.getByTestId("mount-stone").getByRole("radio", { name: "Sandstone" }).click();
   expect((await basket()).mountStone).toBe("sandstone");
   await insp.getByTestId("mount-new-shape").click();
@@ -730,8 +730,8 @@ test("each mount's own settings: a platform's width and length, a boulder's ston
   await expect(insp.getByTestId("turn-shape")).toBeVisible();
   // A stump: its width only; a round stump has nothing to turn
   await insp.getByTestId("basket-mount-stump").click();
-  await insp.getByLabel("Width").fill("6");
-  await insp.getByLabel("Width").press("Enter");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("6");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).press("Enter");
   expect(await basket()).toMatchObject({ mount: "stump", mountWidth: 6 });
   await expect(insp.getByTestId("turn-shape")).toHaveCount(0);
   await expect(insp.getByTestId("mount-stone")).toHaveCount(0);
