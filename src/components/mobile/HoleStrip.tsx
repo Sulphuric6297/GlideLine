@@ -7,7 +7,7 @@
 import { useRef, type ReactNode } from "react";
 import { Brush, Navigation, Plus, RotateCw, Scissors, Shuffle, Video } from "lucide-react";
 import { editFlyover } from "../FlyoverSettings";
-import { AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, stoneShown, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, compassPoint, ROCK_KINDS, ROCK_LOOK_ORDER, ROCK_LOOKS, ROCK_ORDER, ROCK_STONES, STONE_ORDER, WOODS_HEIGHTS } from "../../constants";
+import { BASKET_MOUNTS, MOUNT_MATERIALS, MOUNT_ORDER, mountOf, mountTiersOf, mountWidthOf, AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, stoneShown, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, compassPoint, ROCK_KINDS, ROCK_LOOK_ORDER, ROCK_LOOKS, ROCK_ORDER, ROCK_STONES, STONE_ORDER, WOODS_HEIGHTS } from "../../constants";
 import { bendOwner, holeBaskets, holeLabel, holeTees, teeAim } from "../../lib/course";
 import { holeClears } from "../../lib/lidar";
 import { holeStats } from "../../lib/holeStats";
@@ -17,7 +17,9 @@ import { standShape } from "../../lib/treeMix";
 import { fmtDist } from "../../lib/units";
 import { addHoleOb, nextHomeCorner, obChoiceOf, toLineWall, pinsFull, select, setFieldKind, setFieldPlay, setLineKind, setPinPosition, setTeeLevel, shareBasket, startAnotherPin, startAnotherTee, startHoleToBasket, teesFull } from "../../state/actions";
 import { setBends, updateHole, updateItem, useCourse, useEditor } from "../../state/course";
-import type { AmenityItem, AmenityKind, AreaItem, AreaKind, BasketItem, CourseItem, FieldKind, Hole, LabelItem, LineItem, LineKind, MandoItem, PathSurface, StructureItem, StructureKind, TeeItem, TeeSurface, TreeItem, RockItem, RockKind, RockLook, RockStone } from "../../types";
+import type { BasketMount, MountMaterial, AmenityItem, AmenityKind, AreaItem, AreaKind, BasketItem, CourseItem, FieldKind, Hole, LabelItem, LineItem, LineKind, MandoItem, PathSurface, StructureItem, StructureKind, TeeItem, TeeSurface, TreeItem, RockItem, RockKind, RockLook, RockStone } from "../../types";
+import { mountPicture } from "../../lib/mountPictures";
+import { BAND_COLORS } from "../../three/courseModels";
 import { BRUSH_LEVELS, HEIGHT_ENDS, heightsOf, heightsWith, useTeeOwn, bendHole, FENCE_STYLES, FieldLooks, FieldParts, GrowsPick, HoleInspector, HoleNumberInput, HoleTrees, ObPick, PLAY_OPTIONS, RULE_AREAS, StandSpecies, StructureLook, SurfacePick, THICK, TurnButtons, densityFor, growsOf, growsText, hasFieldLooks, hasParts, thickOf, useHoleTrees, amenityIcon, builtIcon, fieldKindOptions, fmtSize, fmtTurn, hasObChoice, heightLabel, homeText, obOptions, markNote } from "../Inspector";
 import { HoleChips } from "../ApplyToHoles";
 import { OnSiteButton } from "../OnSite";
@@ -224,7 +226,18 @@ export function useItemSettings(item: CourseItem): BarSetting[] {
   } else if (item.type === "basket") {
     const b = item as BasketItem;
     out.push({ id: "pin", name: "Pin", value: b.position, control: <Segmented label="Pin position" value={b.position} onChange={v => setPinPosition(b.id, v)} options={PIN_POSITIONS.map(p => ({ value: p, label: `Pin ${p}` }))} /> });
-    dial("raised", "Raised", b.raised ? fmtSize(b.raised, u) : "No", { label: "Raised above the ground", value: b.raised ?? 0, min: 0, max: 30, step: 0.5, format: v => (v ? `${fmtSize(v, u)} up` : "On the ground"), onChange: v => live({ raised: v || undefined }), onDone: done });
+    // (what it stands on: in the ground, or raised on a mount, each with its own settings)
+    const mount = mountOf(b);
+    const pictured = (m: BasketMount | null) => <img src={mountPicture(m)} alt="" className="w-[54px] h-9 rounded-md object-cover" draggable={false} />;
+    out.push({ id: "mount", name: "Mount", value: mount ? BASKET_MOUNTS[mount].label : "In ground", control: <ChipPick label="Mount" testid="basket-mount" value={mount ?? "ground"} onChange={v => set(v === "ground" ? { mount: undefined, raised: undefined, mountWidth: undefined, mountTiers: undefined, mountMaterial: undefined } : { mount: v, raised: b.raised || BASKET_MOUNTS[v].height, mountWidth: undefined })}
+      options={[{ value: "ground" as const, label: "In the ground", icon: pictured(null) }, ...MOUNT_ORDER.map(m => ({ value: m, label: BASKET_MOUNTS[m].label, icon: pictured(m) }))]} /> });
+    if (mount) dial("raised", "Height", fmtSize(b.raised ?? 0, u), { label: "Height above the ground", value: b.raised ?? 0, min: 0.5, max: 30, step: 0.5, format: v => `${fmtSize(v, u)} up`, onChange: v => live({ raised: v }), onDone: done });
+    if (mount === "pyramid") {
+      out.push({ id: "tiers", name: "Tiers", value: mountTiersOf(b), control: <Segmented label="Tiers" value={mountTiersOf(b)} onChange={v => set({ mountTiers: v === 3 ? undefined : v })} options={[2, 3, 4, 5].map(v => ({ value: v, label: String(v) }))} /> });
+      out.push({ id: "material", name: "Material", value: MOUNT_MATERIALS[b.mountMaterial ?? "timber"], control: <Segmented label="Material" value={b.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, label: MOUNT_MATERIALS[v] }))} /> });
+    }
+    if (mount && BASKET_MOUNTS[mount].width) dial("mountWidth", "Width", fmtSize(mountWidthOf(b), u), { label: mount === "platform" ? "Width" : "Base width", value: Math.round(mountWidthOf(b) * 2) / 2, min: 3, max: 60, step: 0.5, format: v => `${fmtSize(v, u)} wide`, onChange: v => live({ mountWidth: v }), onDone: done });
+    out.push({ id: "band", name: "Band", value: b.band ? <span className="w-3 h-3 rounded-full ring-1 ring-black/40" style={{ background: b.band }} /> : "Course's", control: <ChipPick label="Band color" testid="basket-band" value={b.band ?? ""} onChange={v => set({ band: v || undefined })} options={[{ value: "", label: "Course's" }, ...BAND_COLORS.map(([c, name]) => ({ value: c, label: name, color: c }))]} /> });
     out.push({ id: "model", name: "Model", value: b.model ? (b.model.length > 14 ? `${b.model.slice(0, 13)}…` : b.model) : "None", wide: true, control: <div className="p-1.5"><TextInput label="Basket model" testid="basket-model" value={b.model ?? ""} placeholder="Maker and model" onChange={v => live({ model: v.trim() ? v : undefined })} onDone={done} /></div> });
   } else if (item.type === "mando" || item.type === "amenity" || item.type === "dropzone" || item.type === "label") {
     if (item.type === "label") {

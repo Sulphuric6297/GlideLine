@@ -339,3 +339,24 @@ plain("tees named by their layouts on the signs and hole pages; by color until t
   // (the sign is the layout's: its name under the map)
   plainExpect(all()[0]).toContain("JR. LAYOUT");
 });
+
+plain("a raised basket's mount is drawn under its mark on the hole page; one in the ground, or raised with no mount said, as before", () => {
+  const doc = createEmptyCourse();
+  const h = newHole();
+  doc.holes.push(h);
+  const basket = createBasket(h.id, { x: 500, y: 500 });
+  doc.items.push(createTee(h.id, { x: 200, y: 500 }, "blue"), basket);
+  const art = { contours: null, hillshade: null };
+  const page = (over: object) => renderHolePage({ ...doc, items: doc.items.map(i => (i.id === basket.id ? { ...i, ...over } : i)) }, h.id, "letter", art)!.svg;
+  const plainPage = page({});
+  plainExpect(plainPage).not.toContain("data-mount");
+  // (a file from before mounts: raised, none said: a longer pole, nothing under its mark)
+  plainExpect(page({ raised: 4 })).not.toContain("data-mount");
+  plainExpect(page({ raised: 3, mount: "pole" })).not.toContain("data-mount");
+  for (const mount of ["mound", "pyramid", "stump", "boulder", "platform", "hanging"]) plainExpect(page({ raised: 3, mount })).toContain(`data-mount="${mount}"`);
+  // (a pyramid: a square for each tier)
+  const tiers = (n: number) => page({ raised: 3, mount: "pyramid", mountTiers: n }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1].split("<polygon").length - 1;
+  plainExpect([tiers(2), tiers(5)]).toEqual([2, 5]);
+  // (a mount with no height is no mount)
+  plainExpect(page({ mount: "pyramid" })).not.toContain("data-mount");
+});

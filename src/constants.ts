@@ -1,4 +1,4 @@
-import type { AmenityKind, AreaKind, FieldKind, LineKind, PathSurface, PinPosition, RockKind, RockLook, RockStone, RoofKind, StructureKind, TeeLevel, TeeSurface } from "./types";
+import type { AmenityKind, AreaKind, BasketMount, FieldKind, MountMaterial, LineKind, PathSurface, PinPosition, RockKind, RockLook, RockStone, RoofKind, StructureKind, TeeLevel, TeeSurface } from "./types";
 
 export const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
@@ -32,6 +32,29 @@ export const TEE_LEVELS: Record<TeeLevel, { label: string; skill: string; rating
   purple: { label: "Purple", skill: "Beginners / juniors", rating: "under 750", color: "#7c3aed", ink: "#ffffff" }
 };
 export const TEE_ORDER: TeeLevel[] = ["gold", "blue", "white", "red", "green", "purple"];
+
+/** What a raised basket stands on: its name, the height it starts at (ft), and, where it has a
+ * footprint to set, its usual width on the ground for a height (ft). */
+export const BASKET_MOUNTS: Record<BasketMount, { label: string; height: number; width?: (h: number) => number }> = {
+  pole: { label: "Tall pole", height: 3 },
+  mound: { label: "Mound", height: 3, width: h => Math.max(8, h * 4.5) },
+  pyramid: { label: "Pyramid", height: 3, width: h => Math.max(6, h * 3) },
+  stump: { label: "Stump", height: 2.5 },
+  boulder: { label: "Boulder", height: 3, width: h => Math.max(5, h * 2.2) },
+  platform: { label: "Platform", height: 4, width: () => 8 },
+  hanging: { label: "Hanging", height: 3 }
+};
+export const MOUNT_ORDER: BasketMount[] = ["pole", "mound", "pyramid", "stump", "boulder", "platform", "hanging"];
+export const MOUNT_MATERIALS: Record<MountMaterial, string> = { timber: "Timber", stone: "Stone", concrete: "Concrete" };
+type Mounted = { raised?: number; mount?: BasketMount; mountWidth?: number; mountTiers?: number; mountMaterial?: MountMaterial };
+/** What a basket stands on: its mount; raised with none said, a longer pole; else nothing (in the ground). */
+export const mountOf = (b: Mounted): BasketMount | null => (b.raised ? b.mount ?? "pole" : null);
+/** A mount's width on the ground (ft): as set, else its usual for the height; none for a pole, a stump or a hanging basket. */
+export const mountWidthOf = (b: Mounted): number => {
+  const m = mountOf(b), usual = m ? BASKET_MOUNTS[m].width : undefined;
+  return usual ? b.mountWidth ?? usual(b.raised ?? 0) : m === "stump" ? 3.4 : 0;
+};
+export const mountTiersOf = (b: Mounted) => Math.max(2, Math.min(5, Math.round(b.mountTiers ?? 3)));
 
 export const TEE_SURFACES: Record<TeeSurface, { label: string; color: string }> = {
   concrete: { label: "Concrete", color: "#cfcac0" },

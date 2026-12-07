@@ -650,3 +650,35 @@ test("a tip on a button at a panel's edge stays inside the panel (and the window
   expect(t.y).toBeGreaterThanOrEqual(p.y);
   expect(t.y + t.height).toBeLessThanOrEqual(p.y + p.height + 0.5);
 });
+
+test("a basket's Mount: what a raised basket stands on, with its height, a pyramid's tiers and material, and its own band color", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
+  await page.keyboard.press("Escape");
+  const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
+  const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+  await page.evaluate(b => (window as any).__dgActions.select(b), id);
+  const insp = page.getByTestId("inspector");
+  // In the ground to begin with: no height to set
+  await expect(insp.getByTestId("basket-mount-ground")).toHaveAttribute("aria-checked", "true");
+  await expect(insp.getByRole("radiogroup", { name: "Tiers" })).toHaveCount(0);
+  // A pyramid: 3 ft up, three tiers of timber; then five of stone
+  await insp.getByTestId("basket-mount-pyramid").click();
+  expect(await basket()).toMatchObject({ mount: "pyramid", raised: 3 });
+  await insp.getByRole("radiogroup", { name: "Tiers" }).getByRole("radio", { name: "5" }).click();
+  await insp.getByRole("radiogroup", { name: "Material" }).getByRole("radio", { name: "Stone" }).click();
+  expect(await basket()).toMatchObject({ mountTiers: 5, mountMaterial: "stone" });
+  // (drawn in 3D under the basket)
+  expect(await page.evaluate(b => { let n = 0; (window as any).__dgView.objects.get(b)?.obj.traverse((o: any) => { if (o.name === "mount") n++; }); return n; }, id)).toBe(1);
+  // Another mount keeps the height; its own band color
+  await insp.getByTestId("basket-mount-mound").click();
+  expect(await basket()).toMatchObject({ mount: "mound", raised: 3 });
+  await insp.getByTestId("basket-band").getByRole("radio", { name: "Red" }).click();
+  expect((await basket()).band).toBeTruthy();
+  // Back in the ground: nothing of the mount kept; one undo brings it back
+  await insp.getByTestId("basket-mount-ground").click();
+  const b = await basket();
+  expect([b.mount, b.raised, b.mountTiers, b.mountMaterial, b.mountWidth]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  await page.keyboard.press("Control+z");
+  expect(await basket()).toMatchObject({ mount: "mound", raised: 3 });
+});

@@ -15,7 +15,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { INK, MANDO, RESTRICTED, amenitySymbol, dropZoneSymbol, symbolSvg } from "../lib/symbols";
-import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER } from "../constants";
+import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER, mountOf } from "../constants";
 import { FAIRWAY_STATIONS, wallThick, bendOwner, beyondSides, areaObEdges, areaRing, isRing, ringStretch, sharedWalks, teeLines, walkRoutes, autoWalks, areaCurves, areaPath, basketFor, basketHoles, curves, fairwayOutline, mergeStretches, obFor, obPicked, obRanges, widthAlong, widthFactors, widthsWithEnd, widthsWithPoint, widthsWithout, widthVaries, holeLabel, fairwayShiftAt, fairwayWidthAt, linePath, stationsOf, withStation, withoutStation, holeBaskets, holeNumber, holeTees, teeAim, throwLine, amenityMarked, lineLoops, stairsOnPaths } from "../lib/course";
 import { boundsOf, centroid, dist, distanceToPath, inBounds, nearestAlong, offsetPath, pathLength, pointAlong, pointBoundsGap, pointInPolygon, polygonArea, simplify, smoothPath, subPath } from "../lib/geom";
 import { isOutOfPlay, parForDistance } from "../lib/holeStats";
@@ -45,7 +45,7 @@ import { foundAreas } from "../lib/undergrowth";
 import { GRASS, Grass, grassBlades, grassReach, type GrassQuality } from "../three/grass";
 import { Tufts } from "../three/tufts";
 import { setWaterSky, waterMaterial, waterUniforms } from "../three/water";
-import { addSurfaceDetail, groundShader, layerOf, type SurfaceLayer } from "../three/groundDetail";
+import { addGroundDetail, addSurfaceDetail, groundShader, layerOf, type SurfaceLayer } from "../three/groundDetail";
 import { softenShadows } from "../three/softShadows";
 import { treeNearFade } from "../three/ezShapes";
 import { createBlockWall, createFence, createStructure, onPartLoaded } from "../three/structures";
@@ -3530,7 +3530,7 @@ export class CourseView {
     const doc = this.doc!;
     switch (item.type) {
       case "tee": return JSON.stringify([item.level, item.padLength, item.padWidth, item.surface, this.num(item.holeId)]);
-      case "basket": return JSON.stringify([doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId)]);
+      case "basket": return JSON.stringify([item.band ?? doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId), mountOf(item), item.raised, item.mountWidth, item.mountTiers, item.mountMaterial]);
       case "mando": return item.side;
       case "dropzone": return "dz";
       case "tree": return getTreeSignature(item as TreeItem) + item.id + (this.doc ? `|${this.doc.course.style.trees}|${this.doc.course.style.landscape ?? ""}|${this.doc.course.style.treeMix?.join() ?? ""}` : "");
@@ -3540,11 +3540,28 @@ export class CourseView {
     }
   }
 
+  /** A basket mound's grass: the ground's own color and, up close, its grass. */
+  private moundGrassOf: { color: string; m: THREE.Material } | null = null;
+  private moundGrass() {
+    const color = this.doc!.groundColor;
+    if (this.moundGrassOf?.color !== color) {
+      // (the ground's own shade and shader, see ground.ts, a little darker: between the bare ground up close and the bladed ground farther off, for no blades grow on a mound)
+      const hsl = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 });
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.max(hsl.h, 0.28), hsl.s * 0.85, hsl.l * 0.8).multiplyScalar(0.45), roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide });
+      addGroundDetail(m, this.ground.detail);
+      const ground = m.onBeforeCompile, key = m.customProgramCacheKey;
+      m.onBeforeCompile = (shader, r) => { ground.call(m, shader, r); shader.fragmentShader = shader.fragmentShader.replace("#include <roughnessmap_fragment>", "diffuseColor.rgb *= vec3(0.74, 0.82, 0.74);\n#include <roughnessmap_fragment>"); };
+      m.customProgramCacheKey = () => `${key.call(m)}-mound`;
+      this.moundGrassOf = { color, m };
+    }
+    return this.moundGrassOf.m;
+  }
+
   private buildObject(item: CourseItem): THREE.Object3D | null {
     const doc = this.doc!;
     switch (item.type) {
       case "tee": return createTeePad(item, this.num(item.holeId));
-      case "basket": return createBasket(doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId));
+      case "basket": return createBasket(item.band ?? doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId), item, mountOf(item) === "mound" ? { grass: this.moundGrass() } : mountOf(item) === "boulder" ? { done: () => this.invalidate() } : undefined);
       case "mando": return createMando(item.side);
       case "dropzone": return createDropZone();
       case "tree": { const st = doc.course.style; return create3dTree(item, { color: st.trees, mix: treeMixOf(st) }); }

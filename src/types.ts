@@ -7,6 +7,10 @@ export type P = { x: number; y: number };
 export type TeeLevel = "gold" | "blue" | "white" | "red" | "green" | "purple";
 export type TeeSurface = "concrete" | "turf" | "rubber" | "pavers" | "gravel" | "natural";
 export type PinPosition = "A" | "B" | "C" | "D";
+/** What a raised basket stands on (or hangs from). */
+export type BasketMount = "pole" | "mound" | "pyramid" | "stump" | "boulder" | "platform" | "hanging";
+/** What a pyramid under a basket is built of. */
+export type MountMaterial = "timber" | "stone" | "concrete";
 
 export interface BaseItem {
   id: string;
@@ -53,6 +57,17 @@ export interface BasketItem extends BaseItem {
   raised?: number;
   /** Its make and model, as typed or brought in from a file (e.g. "Discraft ChainStar"). */
   model?: string;
+  /** What it stands on, `raised` above the ground (unset: in the ground; raised with none said, a
+   * longer pole). */
+  mount?: BasketMount;
+  /** A pyramid's tiers (unset: 3). */
+  mountTiers?: number;
+  /** A pyramid's material (unset: timber). */
+  mountMaterial?: MountMaterial;
+  /** Its mount's width on the ground, ft (unset: the mount's usual for its height). */
+  mountWidth?: number;
+  /** Its own band color (unset: the course's). */
+  band?: string;
 }
 
 /** A mandatory: the disc must pass on this side of it (an arrow sign on a post or a tree). */

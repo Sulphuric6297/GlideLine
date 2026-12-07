@@ -10,7 +10,7 @@ import { SCRIPT_FONTS } from "./fontKinds";
 import { GOV_CREDITS } from "./geo/usgov";
 import { DHM_CREDIT } from "./geo/dkArea";
 import { latitudeOf, sunFromOf } from "./mapLook";
-import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER } from "../constants";
+import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER, mountOf, mountTiersOf, mountWidthOf } from "../constants";
 import type { AmenityItem, AreaItem, BasketItem, CourseDoc, DropZoneItem, LabelItem, LidarTree, LineItem, LineStyle, MandoItem, MapStyle, MapTheme, P, PageElementId, PageElementStyle, PaperSize, StructureItem, StructureKind, TeeItem, TeeLevel, TreeItem } from "../types";
 import { cacheDelete, cacheGet, cacheSet } from "./storage";
 import { mapLayoutOf, otherTeesAs, lengthsFrom, listsEveryTee, TEE_FADE, throwLine, areaObEdges, beyondSides, drawnAreas, fairwayOutline, holeBaskets, isWall, linePath, obFor, obPicked, obRanges, sharedWalks, teeAim, walkRoutes, wallAsBuilt, wallDry, taglineOf, titleFontOf, amenityMarked, AMENITY_ROLE, stairsOnPaths } from "./course";
@@ -1450,7 +1450,25 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     const multi = holeBaskets(doc, b.holeId).length > 1;
     // (a basket several holes play to carries each one's number)
     const number = [b.holeId, ...(b.alsoHoles ?? [])].map(h => layers.stats.find(st => st.holeId === h)).filter((st): st is HoleStats => !!st).sort((x, y) => x.number - y.number).map(st => st.label).join("/");
-    sym.push(`<g opacity="${o}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);
+    // (what it stands on, to scale under its mark: a mound's ring, a pyramid's tiers, a stump, a
+    // boulder, a deck, the frame it hangs from; a longer pole has no footprint)
+    const mount = mountOf(b), mw = mountWidthOf(b);
+    let under = "";
+    if (mount && mount !== "pole") {
+      const sq = (w: number) => pts([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => toScreen({ x: b.x + (u * w) / 2, y: b.y + (v * w) / 2 })));
+      const sw = n(Math.max(0.5 * ts, 0.25));
+      if (mount === "mound") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#dfeccb" fill-opacity="0.2" stroke="#1d160f" stroke-opacity="0.4" stroke-width="${sw}" stroke-dasharray="${n(1.6 * ts)} ${n(1.6 * ts)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 4) * k)}" fill="#dfeccb" fill-opacity="0.22"/>`;
+      else if (mount === "pyramid") {
+        const tiers = mountTiersOf(b), top = Math.min(mw, 2.6);
+        const fill = b.mountMaterial === "stone" ? ["#8f8b82", "#a3a097"] : b.mountMaterial === "concrete" ? ["#b0ab9f", "#c8c4ba"] : ["#6b5138", "#8a6a48"];
+        for (let i = 0; i < tiers; i++) under += `<polygon points="${sq(mw - ((mw - top) * i) / (tiers - 1))}" fill="${fill[i % 2]}" stroke="#1d160f" stroke-opacity="0.55" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      } else if (mount === "stump") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#b89572" stroke="#5b4634" stroke-width="${n(Math.max(0.8 * ts, 0.3))}"/>`;
+      else if (mount === "boulder") under = `<polygon points="${pts([[-1, 0.1], [-0.72, -0.62], [-0.1, -0.86], [0.62, -0.6], [1, 0.02], [0.7, 0.66], [0.02, 0.84], [-0.66, 0.6]].map(([u, v]) => toScreen({ x: b.x + (u * mw) / 2, y: b.y + (v * mw * 0.86) / 2 })))}" fill="#9a968c" stroke="#55524b" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      else if (mount === "platform") under = `<polygon points="${sq(mw)}" fill="#a07c5a" stroke="#4d3826" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      else if (mount === "hanging") { const a = toScreen({ x: b.x - 4, y: b.y }), c = toScreen({ x: b.x + 4, y: b.y }); under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.55 * k, 0.6 * ts))}" stroke-linecap="square"/>`; }
+      under = `<g data-mount="${mount}">${under}</g>`;
+    }
+    sym.push(`<g opacity="${o}">${under}${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
     sym.push(`</g>`);
   }

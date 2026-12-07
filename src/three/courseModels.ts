@@ -2,8 +2,9 @@
 // zone signs, benches, cans, kiosks and so on. Built from simple shapes; materials are shared.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES } from "../constants";
-import type { AmenityKind, TeeItem } from "../types";
+import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, mountOf, mountTiersOf, mountWidthOf } from "../constants";
+import type { AmenityKind, BasketItem, RockItem, TeeItem } from "../types";
+import { createRock, rockShape } from "./rocks";
 
 const mats = new Map<string, THREE.Material>();
 const mat = (key: string, make: () => THREE.Material) => {
@@ -259,6 +260,13 @@ const makeBasketShapes = () => {
   const lips = merge([ring(BAND_R, 0.028, TOP, 64), ring(BAND_R, 0.028, BAND, 64)]);
   return {
     pole: shared(pole),
+    // (a hung basket's: from just under its tray up, no pole to the ground)
+    poleHung: shared(merge([
+      new THREE.CylinderGeometry(POLE_R, POLE_R, TOP - TRAY + 0.3, 14).translate(0, (TOP + TRAY - 0.3) / 2, 0),
+      new THREE.CylinderGeometry(0.11, 0.11, 0.32, 14).translate(0, TRAY - 0.16, 0),
+      new THREE.CylinderGeometry(0.115, 0.115, 0.12, 14).translate(0, COLLAR, 0),
+      new THREE.SphereGeometry(0.1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, TOP + 0.01, 0)
+    ])),
     steel: shared(merge(steel)),
     links: shared(merge(links)),
     strands: shared(merge(strands)),
@@ -315,8 +323,11 @@ const bandMaterial = (color: string, number?: string) =>
 
 /** A basket at real size (about 4.7 ft tall): pole, wire tray, chains and a colored top band
  * with the hole's number. */
-export const createBasket = (bandColor: string, number?: string) => {
-  const shapes = (basketShapes ??= makeBasketShapes());
+export const createBasket = (bandColor: string, number?: string, on?: Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountTiers" | "mountMaterial">, look?: MountLook) => {
+  const all = (basketShapes ??= makeBasketShapes());
+  const mount = on ? mountOf(on) : null;
+  // (hung: no pole under its tray)
+  const shapes = mount === "hanging" ? { ...all, pole: all.poleHung } : all;
   // (galvanized steel, matte enough not to glare under a bright sky; chains a little brighter)
   const steel = std("#868d93", 0.48, 0.7);
   const chain = std("#a7adb2", 0.36, 0.85);
@@ -345,6 +356,100 @@ export const createBasket = (bandColor: string, number?: string) => {
   lod.addLevel(far, BASKET_NEAR);
   const g = new THREE.Group();
   g.add(lod);
+  if (on && mount) {
+    // (its foot is `raised` above the ground: what it stands on reaches down to it)
+    const under = createBasketMount(on, look);
+    under.position.y = -(on.raised ?? 0);
+    g.add(under);
+  }
+  return g;
+};
+
+/** A point's own steady number, 0 to 1 (a boulder's lumps: the same every time it's made). */
+const lump = (x: number, y: number, z: number) => { const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return v - Math.floor(v); };
+
+/** What a raised basket stands on (ft, the ground at 0, its top at the basket's foot): a longer
+ * pole; a grassed mound; a stepped pyramid of timber, stone or concrete; a stump; a boulder; a deck
+ * on posts; or a timber frame it hangs from. Each goes a little into the ground, so a slope never
+ * shows under it. */
+export type MountLook = {
+  /** The ground's own grass, for a mound (unset: plain green). */
+  grass?: THREE.Material;
+  /** Called when a boulder's finer shape is ready. */
+  done?: () => void;
+};
+export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountTiers" | "mountMaterial">, look?: MountLook) => {
+  const g = new THREE.Group();
+  g.name = "mount";
+  const kind = mountOf(b), h = b.raised ?? 0, W = mountWidthOf(b), DEEP = 1.5;
+  const add = (o: THREE.Mesh) => { o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const timber = std("#8a6a48", 0.9), timberDark = std("#6b5138", 0.92), endGrain = std("#b89572", 0.85);
+  const steel = std("#868d93", 0.48, 0.7);
+  if (kind === "pole") add(cyl(BASKET.POLE_R, BASKET.POLE_R, h + 0.5, steel, 0, -0.5, 0, 14));
+  else if (kind === "mound") {
+    // (a flat top for the basket, then an easy bell down to the ground and under it)
+    const R = W / 2, top = Math.min(1.3, R * 0.3), pts: THREE.Vector2[] = [new THREE.Vector2(R + 0.4, -DEEP)];
+    for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push(new THREE.Vector2(R - (R - top) * t, h * (0.5 - 0.5 * Math.cos(Math.PI * t)))); }
+    pts.push(new THREE.Vector2(0, h));
+    const o = add(new THREE.Mesh(new THREE.LatheGeometry(pts, 48), look?.grass ?? mat("mount:grass", () => new THREE.MeshLambertMaterial({ color: "#5d7a3c", side: THREE.DoubleSide }))));
+    o.name = "mound";
+    // (its own shade would stripe its easy slope)
+    o.castShadow = false;
+  } else if (kind === "pyramid") {
+    const n = mountTiersOf(b), top = Math.min(W, 2.6), th = h / n;
+    const kindOf = b.mountMaterial ?? "timber";
+    const mats = kindOf === "stone" ? [std("#8a867d", 0.95), std("#7a776f", 0.95), std("#96928a", 0.95)] : kindOf === "concrete" ? [std("#96928a", 0.92)] : [std("#80613f", 0.9), std("#73563a", 0.92), std("#8a6a48", 0.9)];
+    // (the dark between its courses; what fills each timber frame)
+    const joint = std(kindOf === "timber" ? "#3a2c1e" : "#55524b", 1), fill = std(kindOf === "timber" ? "#6a5a48" : kindOf === "stone" ? "#807c73" : "#a39f95", 1);
+    // (timbers 6 in. square, stone in 8 in. courses, concrete poured in one)
+    const course = kindOf === "timber" ? 0.5 : kindOf === "stone" ? 0.67 : 99;
+    for (let i = 0; i < n; i++) {
+      const w = n === 1 ? W : W - ((W - top) * i) / (n - 1), low = i === 0 ? DEEP : 0, rows = Math.max(1, Math.round(th / course)), rh = th / rows;
+      add(box(w - 0.06, th + low, w - 0.06, joint, 0, i * th + (th - low) / 2, 0));
+      for (let r = 0; r < rows; r++) {
+        const gap = rows > 1 || kindOf !== "concrete" ? 0.03 : 0, under = r === 0 ? low : 0, m = mats[(i * 2 + r) % mats.length];
+        add(box(w, rh - gap + under, w, m, 0, i * th + r * rh + (rh - gap - under) / 2, 0));
+        // (stone: each course in blocks, their joints staggered course to course)
+        if (kindOf === "stone") for (const turn of [0, 1]) { const cuts = Math.max(1, Math.round(w / 1.4)); for (let c = 1; c < cuts + (r % 2); c++) { const at = -w / 2 + ((c - (r % 2) * 0.5) * w) / cuts, y = i * th + r * rh + (rh - gap) / 2; add(turn ? box(w + 0.012, rh - gap, 0.035, joint, 0, y, at) : box(0.035, rh - gap, w + 0.012, joint, at, y, 0)).castShadow = false; } }
+      }
+      // (its top: the frame's fill inside the timbers; a stone or concrete step's own face)
+      if (kindOf === "timber" && w > 1.4) { const top2 = add(box(w - 1, 0.02, w - 1, fill, 0, (i + 1) * th + 0.005, 0)); top2.castShadow = false; }
+    }
+  } else if (kind === "stump") {
+    const r = W / 2;
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r * 1.05, h + DEEP, 22), [std("#5b4634", 0.95), endGrain, endGrain]);
+    o.position.y = (h - DEEP) / 2;
+    add(o);
+    // (its rings, and the roots flaring at the ground)
+    for (const rr of [0.3, 0.55]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.82 * rr, 0.025, 4, 28).rotateX(Math.PI / 2), std("#7a5c40", 0.9)); ring.position.y = h + 0.005; g.add(ring); }
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 + 0.4; const root = add(cyl(0.34, 0.14, 1.5, std("#5b4634", 0.95), Math.cos(a) * r * 0.95, -0.35, Math.sin(a) * r * 0.95, 7)); root.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); }
+  } else if (kind === "boulder") {
+    // (one of the app's own rocks, a third of it in the ground, stretched so its top by the pole is at the basket's foot)
+    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.5, buried: 0.33, edges: 0.35, seed: 1 + Math.round(lump(W, h, 3) * 60) };
+    const pos = rockShape(it, 0.42).attributes.position;
+    let top = 0;
+    for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i), pos.getZ(i)) < Math.max(0.5, W * 0.1)) top = Math.max(top, pos.getY(i));
+    const rock = createRock(it, look?.done);
+    rock.scale.y = top > 0.2 ? (h + 0.04) / top : 1;
+    g.add(rock);
+  } else if (kind === "platform") {
+    const t = 0.3, e = W / 2 - 0.45;
+    add(box(W, t, W, timber, 0, h - t / 2, 0));
+    // (boards across it, a rim joist under its edge, a post at each corner, braces between)
+    for (let i = 1; i < Math.round(W / 0.5); i++) add(box(W - 0.04, 0.012, 0.03, timberDark, 0, h + 0.006, -W / 2 + i * 0.5));
+    for (const s of [-1, 1]) { add(box(W - 0.2, 0.6, 0.18, timberDark, 0, h - t - 0.3, s * e)); add(box(0.18, 0.6, W - 0.2, timberDark, s * e, h - t - 0.3, 0)); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(box(0.42, h + DEEP - t, 0.42, timberDark, sx * e, (h - t - DEEP) / 2, sz * e));
+  } else if (kind === "hanging") {
+    // (a timber frame over it: two posts, a beam, knee braces; a chain from the beam to its cap)
+    const H = h + BASKET.TOP + 2.2, half = 3.4, p = 0.5;
+    for (const s of [-1, 1]) {
+      add(box(p, H + DEEP, p, timber, s * half, (H - DEEP) / 2, 0));
+      const brace = add(box(0.3, 2.3, 0.3, timberDark, s * (half - 0.75), H - 1.0, 0));
+      brace.rotation.z = s * (Math.PI / 4);
+    }
+    add(box(half * 2 + 1.2, 0.55, 0.55, timber, 0, H + 0.27, 0));
+    add(cyl(0.03, 0.03, H - (h + BASKET.TOP), steel, 0, h + BASKET.TOP, 0, 6));
+  }
   return g;
 };
 
