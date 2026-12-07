@@ -435,7 +435,7 @@ const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Materia
  * has weathered, dirt, moss on its damp side, and its bark round it. Drawn to the picture's edge:
  * the top's outline is the trunk's own, and the picture is stretched to it. */
 let endGrainTex: THREE.Texture | null = null;
-const END_WOOD = 0.94;
+const END_WOOD = 0.952;
 const endGrain = () => mat("mount:endgrain", () => {
   if (!endGrainTex && typeof document !== "undefined") {
     // (drawn 512 across and made twice that: a wide stump's top is seen from a step away)
@@ -461,7 +461,7 @@ const endGrain = () => mat("mount:endgrain", () => {
       g.closePath();
     };
     // (the bark the trunk's own grey brown, so the cut's edge is the trunk's, not a lid on it)
-    g.fillStyle = "#7a6753";
+    g.fillStyle = "#63523f";
     g.fillRect(0, 0, S, S);
     // (the bark's own furrows, seen end on)
     for (let i = 0; i < 26; i++) {
@@ -473,8 +473,8 @@ const endGrain = () => mat("mount:endgrain", () => {
     }
     for (let i = 0; i < 150; i++) {
       // (its furrows: bunched here and sparse there, some deep, some a nick at the edge)
-      const a = (lump(i, 1, 7) + 0.05 * Math.sin(i * 0.9)) * TAU, r0 = C * (0.87 + 0.07 * lump(i, 6, 4) * lump(i, 2, 9)), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
-      g.strokeStyle = i % 3 ? `rgba(38,27,18,${0.35 + 0.4 * lump(i, 4, 4)})` : "rgba(172,152,124,.42)";
+      const a = (lump(i, 1, 7) + 0.05 * Math.sin(i * 0.9)) * TAU, r0 = C * (0.9 + 0.06 * lump(i, 6, 4) * lump(i, 2, 9)), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
+      g.strokeStyle = i % 3 ? `rgba(38,27,18,${0.3 + 0.35 * lump(i, 4, 4)})` : "rgba(160,140,112,.3)";
       g.lineWidth = 0.7 + lump(i, 5, 5) * lump(i, 5, 6) * 5.5;
       g.beginPath(); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1, C + Math.sin(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1); g.stroke();
     }
@@ -698,10 +698,11 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     const tiltA = lump(W, h, 5) * TAU, wear = Math.min(1, h / 0.8);
     const cutY = (a: number, d: number) => h + Math.cos(a - tiltA) * Math.min(d, 2.5) * 0.02;
     const rag = (a: number, k: number) => wear * (0.03 + 0.03 * (0.5 + 0.5 * Math.sin(7 * a + 1.1)) + 0.028 * (0.5 + 0.5 * Math.sin(13 * a + 4.2)) + 0.03 * lump(k % N, W, 8));
-    // (on a grown oak the bark's picture goes once round about 6.5 ft of trunk and about 1.9 ft along
-    // it: the same here, measured down the trunk's own face from the cut, so it lies no longer over
-    // a root than on the trunk above)
-    const TILE = 1.9, around = Math.max(1, Math.round((TAU * r) / 6.5));
+    // (the bark's picture goes round it a whole number of times, each about 8 to 14 ft of trunk, and
+    // about as far along it: its furrows as wide and as long as on the oaks' own
+    // trunks; measured down the trunk's own face from the cut, so it lies no longer over a root
+    // than on the trunk above)
+    const around = Math.max(1, Math.round((TAU * r) / 11)), TILE = (TAU * r) / around / 1.1;
     const ys = [-DEEP, -0.6, -0.2, 0, F * 0.1, F * 0.2, F * 0.35, F * 0.5, F * 0.65, F * 0.8, F];
     for (let y = F + 0.4; y < h - 0.3; y += 0.4) ys.push(y);
     ys.push(h);
@@ -745,12 +746,28 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     };
     joined(geo.attributes.normal, L);
     const bark = maps
-      // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
-      ? mat("mount:stumpbark", () => new THREE.MeshPhongMaterial({ map: maps.map, normalMap: maps.normalMap, aoMap: maps.aoMap, shininess: 2, color: "#d6ccc0", vertexColors: true, transparent: true, forceSinglePass: true }))
+      ? mat("mount:stumpbark", () => {
+        // (its own copies of the trees' bark pictures: each tree as it grows sets how big they lie
+        // on every trunk, and a stump's bark changed size with the last one grown, a join down one
+        // side; and read sharper, a root's bark lying at a slant to the eye)
+        const own = (t: THREE.Texture | null) => {
+          if (!t) return null;
+          const c = t.clone();
+          c.wrapS = c.wrapT = THREE.RepeatWrapping;
+          c.repeat.set(1, 1);
+          c.offset.set(0, 0);
+          c.anisotropy = 8;
+          c.userData.shared = true;
+          c.needsUpdate = true;
+          return c;
+        };
+        // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
+        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#d6ccc0", vertexColors: true, transparent: true, forceSinglePass: true });
+      })
       : barkMaterial();
     add(new THREE.Mesh(geo, bark));
     // (its cut top: to the trunk's own outline there, the wood flat, the bark round it falling away to its worn edge)
-    const fs = [0.001, 0.3, 0.6, 0.84, 0.9, 0.955, 1], wornAt = [0, 0, 0, 0, 0.08, 0.45, 1], tp: number[] = [], tu: number[] = [], ti: number[] = [];
+    const fs = [0.001, 0.3, 0.6, 0.86, 0.92, 0.965, 1], wornAt = [0, 0, 0, 0, 0.05, 0.4, 1], tp: number[] = [], tu: number[] = [], ti: number[] = [];
     fs.forEach((f, j) => {
       for (let k = 0; k <= N; k++) {
         const a = (k / N) * TAU, d = out(a, h) * f;
@@ -770,7 +787,30 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     joined(top.attributes.normal, fs.length);
     const cap = add(new THREE.Mesh(top, endGrain()));
     cap.castShadow = false;
-    // (the grass round it: the lawn's own, left long where no mower reaches; see grassMaps)
+    // (bare earth against its foot, where the trunk's shade and its roots keep the grass off: a low
+    // collar of it, its edge wandering, sloping away into the ground. The grass round that is the
+    // lawn's own, left long where no mower reaches: see grassMaps)
+    const sp: number[] = [], sc: number[] = [], si: number[] = [];
+    for (let j = 0; j < 3; j++) for (let k = 0; k <= N; k++) {
+      const a = (k / N) * TAU, n1 = 0.5 + 0.25 * Math.sin(5 * a + tiltA) + 0.25 * Math.sin(11 * a + 2 * tiltA), n2 = lump(k % N, W, 9);
+      const d = j === 0 ? out(a, 0.16) * 0.985 : out(a, 0) + (j === 1 ? 0.04 + 0.12 * n1 + 0.04 * n2 : 0.24 + 0.2 * n1 + 0.06 * n2);
+      sp.push(Math.cos(a) * d, j === 0 ? 0.16 : j === 1 ? 0.035 : -0.6, Math.sin(a) * d);
+      const tone = (j === 0 ? 0.62 : 0.9) * (0.85 + 0.3 * n2);
+      sc.push(tone, tone, tone);
+    }
+    for (let j = 0; j < 2; j++) for (let k = 0; k < N; k++) {
+      const p = j * (N + 1) + k, q = p + N + 1;
+      si.push(p, p + 1, q, p + 1, q + 1, q);
+    }
+    const soilGeo = new THREE.BufferGeometry();
+    soilGeo.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    soilGeo.setAttribute("color", new THREE.Float32BufferAttribute(sc, 3));
+    soilGeo.setIndex(si);
+    soilGeo.computeVertexNormals();
+    joined(soilGeo.attributes.normal, 3);
+    const soil = add(new THREE.Mesh(soilGeo, mat("mount:stumpsoil", () => new THREE.MeshLambertMaterial({ color: "#2d2b1d", vertexColors: true, transparent: true, forceSinglePass: true }))));
+    soil.name = "soil";
+    soil.castShadow = false;
     // (the pole's foot: a steel plate lagged down to the wood, the pole in its collar)
     add(cyl(0.34, 0.34, 0.035, steel, 0, h, 0, 24));
     add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.3, steel, 0, h, 0, 14));
