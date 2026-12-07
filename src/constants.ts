@@ -47,6 +47,12 @@ export const BASKET_MOUNTS: Record<BasketMount, { label: string; height: number;
 export const MOUNT_ORDER: BasketMount[] = ["pole", "mound", "pyramid", "stump", "boulder", "platform", "hanging"];
 export const MOUNT_MATERIALS: Record<MountMaterial, string> = { timber: "Timber", stone: "Stone", concrete: "Concrete" };
 type Mounted = { raised?: number; mount?: BasketMount; mountWidth?: number; mountTiers?: number; mountMaterial?: MountMaterial };
+/** How high a mound stands `r` ft from its middle (`R` its radius, `h` its height): a flat top for
+ * the basket, then an easy bell down to the ground. The 3D mound and the grass on it share this. */
+export const moundRise = (r: number, R: number, h: number) => {
+  const top = Math.min(1.3, R * 0.3);
+  return r <= top ? h : r >= R ? 0 : h * (0.5 - 0.5 * Math.cos((Math.PI * (R - r)) / (R - top)));
+};
 /** What a basket stands on: its mount; raised with none said, a longer pole; else nothing (in the ground). */
 export const mountOf = (b: Mounted): BasketMount | null => (b.raised ? b.mount ?? "pole" : null);
 /** A mount's width on the ground (ft): as set, else its usual for the height; none for a pole, a stump or a hanging basket. */

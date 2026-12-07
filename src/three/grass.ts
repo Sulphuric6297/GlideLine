@@ -51,6 +51,9 @@ uniform vec4 uRect;
 uniform sampler2D uHeights;
 uniform vec4 uTerrain;
 uniform vec2 uCells;
+uniform vec4 uMounds[ 12 ];
+uniform float uMoundY[ 12 ];
+uniform int uMoundN;
 uniform sampler2D uPhoto;
 uniform vec4 uPhotoRect;
 uniform float uPhotoMix;
@@ -71,7 +74,7 @@ float gHash( vec2 p ) {
   p3 += dot( p3, p3.yzx + 33.33 );
   return fract( ( p3.x + p3.y ) * p3.z );
 }
-float gHeight( vec2 p ) {
+float gGround( vec2 p ) {
   vec2 c = clamp( ( p - uTerrain.xy ) / uTerrain.zw, 0.0, 1.0 ) * uCells;
   vec2 i = min( floor( c ), uCells - 1.0 );
   vec2 t = c - i;
@@ -83,6 +86,21 @@ float gHeight( vec2 p ) {
   // The ground mesh's own triangles (split from bottom-left to top-right of each cell)
   if ( t.x + t.y <= 1.0 ) return h00 + ( h10 - h00 ) * t.x + ( h01 - h00 ) * t.y;
   return h11 + ( h01 - h11 ) * ( 1.0 - t.x ) + ( h10 - h11 ) * ( 1.0 - t.y );
+}
+// (the ground, and the basket mounds built on it: x, z, radius, height, and the ground at each one's
+// middle; the same shape as the mound itself, constants' moundRise)
+float gHeight( vec2 p ) {
+  float y = gGround( p );
+  for ( int i = 0; i < 12; i++ ) {
+    if ( i >= uMoundN ) break;
+    vec4 m = uMounds[ i ];
+    float r = distance( p, m.xy );
+    if ( r >= m.z ) continue;
+    float top = min( 1.3, m.z * 0.3 );
+    float up = r <= top ? m.w : m.w * ( 0.5 - 0.5 * cos( 3.14159265 * ( m.z - r ) / ( m.z - top ) ) );
+    y = max( y, uMoundY[ i ] + up );
+  }
+  return y;
 }
 // Smooth noise (0..1): stretches of drier and lusher grass, tufts within them
 float gNoise( vec2 p ) {
@@ -326,6 +344,9 @@ export class Grass implements GrassUniformSource {
       uHeights: { value: this.heights },
       uTerrain: { value: this.terrain },
       uCells: { value: this.cells },
+      uMounds: { value: this.mounds },
+      uMoundY: { value: this.moundY },
+      uMoundN: { value: this.moundN },
       uPhoto: { value: this.photo },
       uPhotoRect: { value: this.photoRect },
       uPhotoMix: { value: this.photoMix },
@@ -388,6 +409,17 @@ export class Grass implements GrassUniformSource {
       u.uField.value = this.field;
       u.uTint.value = this.tint;
     }
+  }
+
+  /** The basket mounds the grass grows up over (the first 12): plan x, y, radius, height, and the
+   * ground at each one's middle, ft. */
+  private mounds = Array.from({ length: 12 }, () => new THREE.Vector4());
+  private moundY = new Array<number>(12).fill(0);
+  private moundN = 0;
+  setMounds(list: { x: number; y: number; r: number; h: number; ground: number }[]) {
+    this.moundN = Math.min(12, list.length);
+    for (let i = 0; i < this.moundN; i++) { const m = list[i]; this.mounds[i].set(m.x, m.y, m.r, m.h); this.moundY[i] = m.ground; }
+    for (const u of this.allUniforms()) u.uMoundN.value = this.moundN;
   }
 
   setTerrain(t: GrassTerrain) {

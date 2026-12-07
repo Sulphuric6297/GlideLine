@@ -15,7 +15,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { INK, MANDO, RESTRICTED, amenitySymbol, dropZoneSymbol, symbolSvg } from "../lib/symbols";
-import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER, mountOf } from "../constants";
+import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, mountWidthOf, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER, mountOf } from "../constants";
 import { FAIRWAY_STATIONS, wallThick, bendOwner, beyondSides, areaObEdges, areaRing, isRing, ringStretch, sharedWalks, teeLines, walkRoutes, autoWalks, areaCurves, areaPath, basketFor, basketHoles, curves, fairwayOutline, mergeStretches, obFor, obPicked, obRanges, widthAlong, widthFactors, widthsWithEnd, widthsWithPoint, widthsWithout, widthVaries, holeLabel, fairwayShiftAt, fairwayWidthAt, linePath, stationsOf, withStation, withoutStation, holeBaskets, holeNumber, holeTees, teeAim, throwLine, amenityMarked, lineLoops, stairsOnPaths } from "../lib/course";
 import { boundsOf, centroid, dist, distanceToPath, inBounds, nearestAlong, offsetPath, pathLength, pointAlong, pointBoundsGap, pointInPolygon, polygonArea, simplify, smoothPath, subPath } from "../lib/geom";
 import { isOutOfPlay, parForDistance } from "../lib/holeStats";
@@ -444,6 +444,7 @@ export class CourseView {
   // the first tilt)
   private readonly haze = new THREE.FogExp2(0xffffff, 0);
   private grassTerrainRef: unknown = null;
+  private grassMoundsRef: unknown = null;
   private grassPhoto: unknown = null;
   private grassSetting: GrassQuality | "auto" = "auto";
   private wind = true;
@@ -2977,6 +2978,12 @@ export class CourseView {
     if (this.grassTerrainRef !== doc.heights) {
       this.grassTerrainRef = doc.heights;
       this.grass.setTerrain(grassTerrain(doc));
+      this.grassMoundsRef = null;
+    }
+    // (the grass grows up over the basket mounds, as it does over the ground)
+    if (this.grassMoundsRef !== doc.course.items) {
+      this.grassMoundsRef = doc.course.items;
+      this.grass.setMounds(doc.course.items.flatMap(i => (i.type === "basket" && mountOf(i) === "mound" ? [{ x: i.x, y: i.y, r: mountWidthOf(i) / 2, h: i.raised ?? 0, ground: this.h(i.x, i.y) }] : [])));
     }
     const photo = this.ground.paintedTexture ?? (this.ground.photo && doc.background.opacity > 0.3 ? this.ground.photo : null);
     if (this.grassPhoto !== photo) {
@@ -3545,13 +3552,10 @@ export class CourseView {
   private moundGrass() {
     const color = this.doc!.groundColor;
     if (this.moundGrassOf?.color !== color) {
-      // (the ground's own shade and shader, see ground.ts, a little darker: between the bare ground up close and the bladed ground farther off, for no blades grow on a mound)
+      // (the ground's own shade and shader, see ground.ts; the grass grows on it as on the ground: Grass.setMounds)
       const hsl = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 });
       const m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.max(hsl.h, 0.28), hsl.s * 0.85, hsl.l * 0.8).multiplyScalar(0.45), roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide });
       addGroundDetail(m, this.ground.detail);
-      const ground = m.onBeforeCompile, key = m.customProgramCacheKey;
-      m.onBeforeCompile = (shader, r) => { ground.call(m, shader, r); shader.fragmentShader = shader.fragmentShader.replace("#include <roughnessmap_fragment>", "diffuseColor.rgb *= vec3(0.74, 0.82, 0.74);\n#include <roughnessmap_fragment>"); };
-      m.customProgramCacheKey = () => `${key.call(m)}-mound`;
       this.moundGrassOf = { color, m };
     }
     return this.moundGrassOf.m;
@@ -6743,9 +6747,23 @@ export class CourseView {
     // what a click means, and nothing near the eye gets a target bigger than a thumb)
     const eye = this.eye ?? this.mainEye();
     const pov = eye.cam === this.povCam;
+    // What a raised basket stands on (a pyramid, a mound, a deck, a frame) is the basket too: the
+    // nearest one the line of sight meets, as it's drawn
+    let mount: { id: string; t: number } | null = null;
+    for (const item of doc.course.items) {
+      if (item.type !== "basket" || !mountOf(item)) continue;
+      const under = this.objects.get(item.id)?.obj.getObjectByName("mount");
+      if (!under) continue;
+      const caster = new THREE.Raycaster(ray.origin.clone(), ray.direction.clone());
+      caster.camera = eye.cam;
+      const hit = caster.intersectObject(under, true)[0];
+      if (hit && (!mount || hit.distance < mount.t)) mount = { id: item.id, t: hit.distance };
+    }
+    if (mount && seen && seen.t < mount.t) mount = null;
     for (const item of doc.course.items) {
       if (item.type === "area" || item.type === "line" || item.type === "label" || item.type === "structure" || item.type === "tree") continue;
-      const a = new THREE.Vector3(item.x, this.h(item.x, item.y) + 1, item.y);
+      // (a basket's mark is where the basket is: up on its mount)
+      const a = new THREE.Vector3(item.x, this.h(item.x, item.y) + 1 + (item.type === "basket" ? item.raised ?? 0 : 0), item.y);
       if (pov && Math.hypot(a.x - eye.cam.position.x, a.z - eye.cam.position.z) < 15) continue;
       const s = this.project(a);
       if (!s) continue;
@@ -6759,6 +6777,8 @@ export class CourseView {
         if (!best || score < best.score) best = { id: item.id, score };
       }
     }
+    // (a mount right under the pointer comes before a mark beside it)
+    if (mount && (!best || best.id === mount.id || best.score > 0.45)) return mount.id;
     // (from the tee: a tree or roof right under the pointer comes before a mark beside it)
     if (pov && seen && (!best || best.score > 0.45)) return seen.id;
     if (best) return best.id;

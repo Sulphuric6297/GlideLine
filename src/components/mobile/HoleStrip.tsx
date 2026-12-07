@@ -18,6 +18,7 @@ import { fmtDist } from "../../lib/units";
 import { addHoleOb, nextHomeCorner, obChoiceOf, toLineWall, pinsFull, select, setFieldKind, setFieldPlay, setLineKind, setPinPosition, setTeeLevel, shareBasket, startAnotherPin, startAnotherTee, startHoleToBasket, teesFull } from "../../state/actions";
 import { setBends, updateHole, updateItem, useCourse, useEditor } from "../../state/course";
 import type { BasketMount, MountMaterial, AmenityItem, AmenityKind, AreaItem, AreaKind, BasketItem, CourseItem, FieldKind, Hole, LabelItem, LineItem, LineKind, MandoItem, PathSurface, StructureItem, StructureKind, TeeItem, TeeSurface, TreeItem, RockItem, RockKind, RockLook, RockStone } from "../../types";
+import { Thumbs } from "../MapLookPanel";
 import { mountPicture } from "../../lib/mountPictures";
 import { BAND_COLORS } from "../../three/courseModels";
 import { BRUSH_LEVELS, HEIGHT_ENDS, heightsOf, heightsWith, useTeeOwn, bendHole, FENCE_STYLES, FieldLooks, FieldParts, GrowsPick, HoleInspector, HoleNumberInput, HoleTrees, ObPick, PLAY_OPTIONS, RULE_AREAS, StandSpecies, StructureLook, SurfacePick, THICK, TurnButtons, densityFor, growsOf, growsText, hasFieldLooks, hasParts, thickOf, useHoleTrees, amenityIcon, builtIcon, fieldKindOptions, fmtSize, fmtTurn, hasObChoice, heightLabel, homeText, obOptions, markNote } from "../Inspector";
@@ -228,9 +229,9 @@ export function useItemSettings(item: CourseItem): BarSetting[] {
     out.push({ id: "pin", name: "Pin", value: b.position, control: <Segmented label="Pin position" value={b.position} onChange={v => setPinPosition(b.id, v)} options={PIN_POSITIONS.map(p => ({ value: p, label: `Pin ${p}` }))} /> });
     // (what it stands on: in the ground, or raised on a mount, each with its own settings)
     const mount = mountOf(b);
-    const pictured = (m: BasketMount | null) => <img src={mountPicture(m)} alt="" className="w-[54px] h-9 rounded-md object-cover" draggable={false} />;
-    out.push({ id: "mount", name: "Mount", value: mount ? BASKET_MOUNTS[mount].label : "In ground", control: <ChipPick label="Mount" testid="basket-mount" value={mount ?? "ground"} onChange={v => set(v === "ground" ? { mount: undefined, raised: undefined, mountWidth: undefined, mountTiers: undefined, mountMaterial: undefined } : { mount: v, raised: b.raised || BASKET_MOUNTS[v].height, mountWidth: undefined })}
-      options={[{ value: "ground" as const, label: "In the ground", icon: pictured(null) }, ...MOUNT_ORDER.map(m => ({ value: m, label: BASKET_MOUNTS[m].label, icon: pictured(m) }))]} /> });
+    // (all eight at once, as pictures: the same picker as the computer's panel)
+    const pickMount = (m: BasketMount | null) => set(m ? { mount: m, raised: b.raised || BASKET_MOUNTS[m].height, mountWidth: undefined } : { mount: undefined, raised: undefined, mountWidth: undefined, mountTiers: undefined, mountMaterial: undefined });
+    out.push({ id: "mount", name: "Mount", value: mount ? BASKET_MOUNTS[mount].label : "In ground", control: <div className="px-1.5 pt-1"><Thumbs label="Mount" testid="basket-mount" cols={4} items={([null, ...MOUNT_ORDER] as (BasketMount | null)[]).map(m => ({ id: m ?? "ground", label: m ? BASKET_MOUNTS[m].label : "In the ground", img: mountPicture(m), on: mount === m, pick: () => pickMount(m) }))} /></div> });
     if (mount) dial("raised", "Height", fmtSize(b.raised ?? 0, u), { label: "Height above the ground", value: b.raised ?? 0, min: 0.5, max: 30, step: 0.5, format: v => `${fmtSize(v, u)} up`, onChange: v => live({ raised: v }), onDone: done });
     if (mount === "pyramid") {
       out.push({ id: "tiers", name: "Tiers", value: mountTiersOf(b), control: <Segmented label="Tiers" value={mountTiersOf(b)} onChange={v => set({ mountTiers: v === 3 ? undefined : v })} options={[2, 3, 4, 5].map(v => ({ value: v, label: String(v) }))} /> });

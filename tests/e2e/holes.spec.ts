@@ -682,3 +682,38 @@ test("a basket's Mount: what a raised basket stands on, with its height, a pyram
   await page.keyboard.press("Control+z");
   expect(await basket()).toMatchObject({ mount: "mound", raised: 3 });
 });
+
+test("a click on what a basket stands on picks the basket: its mound, well out from the pole", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
+  await page.keyboard.press("Escape");
+  const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
+  // (12 ft to the side of the pole, off the throw line)
+  const at = await screenOf(page, 800, 612);
+  await page.mouse.click(at.x, at.y);
+  expect((await editorState(page)).selectedId).not.toBe(id);
+  await page.keyboard.press("Escape");
+  await page.evaluate(b => (window as any).__dgStore.getState().change((d: any) => ({ items: d.items.map((i: any) => (i.id === b ? { ...i, mount: "mound", raised: 4, mountWidth: 30 } : i)) }), false), id);
+  await settled(page);
+  await page.mouse.click(at.x, at.y);
+  expect((await editorState(page)).selectedId).toBe(id);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  test("a basket's Mount on a phone: all eight as pictures in the bar's menu, then its height", async ({ page }) => {
+    await blankCourse(page);
+    await page.evaluate(() => (window as any).__dgActions.addHole({ x: 400, y: 600 }, { x: 800, y: 600 }, "blue"));
+    const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
+    await page.evaluate(b => (window as any).__dgActions.select(b), id);
+    const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+    await page.getByRole("button", { name: /Mount/ }).first().tap();
+    const picker = page.getByTestId("basket-mount");
+    await expect(picker.getByRole("radio")).toHaveCount(8);
+    // (none past the menu's edge: the last is in view without scrolling)
+    await expect(picker.getByTestId("basket-mount-hanging")).toBeInViewport({ ratio: 1 });
+    await picker.getByTestId("basket-mount-platform").tap();
+    expect(await basket()).toMatchObject({ mount: "platform", raised: 4 });
+    await expect(page.getByRole("button", { name: /Height/ }).first()).toBeVisible();
+  });
+});
