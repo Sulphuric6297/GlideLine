@@ -435,7 +435,7 @@ const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Materia
  * has weathered, dirt, moss on its damp side, and its bark round it. Drawn to the picture's edge:
  * the top's outline is the trunk's own, and the picture is stretched to it. */
 let endGrainTex: THREE.Texture | null = null;
-const END_WOOD = 0.952;
+const END_WOOD = 0.972;
 const endGrain = () => mat("mount:endgrain", () => {
   if (!endGrainTex && typeof document !== "undefined") {
     // (drawn 512 across and made twice that: a wide stump's top is seen from a step away)
@@ -454,27 +454,27 @@ const endGrain = () => mat("mount:endgrain", () => {
       if (a1 - a0 >= TAU) g.closePath();
     };
     // (where the wood ends and the bark begins: the bark thicker here, thinner there)
-    const woodAt = (a: number) => END_WOOD - 0.012 + 0.02 * Math.sin(5 * a + 1) + 0.013 * Math.sin(11 * a + 3);
+    const woodAt = (a: number) => END_WOOD - 0.006 + 0.01 * Math.sin(5 * a + 1) + 0.006 * Math.sin(11 * a + 3);
     const rim = () => {
       g.beginPath();
       for (let i = 0; i <= 180; i++) { const a = (i / 180) * TAU, [x, y] = at(woodAt(a), a); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
       g.closePath();
     };
     // (the bark the trunk's own grey brown, so the cut's edge is the trunk's, not a lid on it)
-    g.fillStyle = "#544535";
+    g.fillStyle = "#463a2d";
     g.fillRect(0, 0, S, S);
     // (the bark's own furrows, seen end on)
     for (let i = 0; i < 26; i++) {
       // (stretches of it darker or paler)
       const a = lump(i, 8, 1) * TAU, wide = 0.1 + 0.3 * lump(i, 3, 2);
-      g.strokeStyle = i % 2 ? "rgba(52,40,29,.34)" : "rgba(164,146,120,.26)";
+      g.strokeStyle = i % 2 ? "rgba(40,30,21,.34)" : "rgba(132,116,94,.2)";
       g.lineWidth = C * 0.14;
       g.beginPath(); g.arc(C, C, C * 0.95, a, a + wide); g.stroke();
     }
     for (let i = 0; i < 150; i++) {
       // (its furrows: bunched here and sparse there, some deep, some a nick at the edge)
-      const a = (lump(i, 1, 7) + 0.05 * Math.sin(i * 0.9)) * TAU, r0 = C * (0.9 + 0.06 * lump(i, 6, 4) * lump(i, 2, 9)), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
-      g.strokeStyle = i % 3 ? `rgba(38,27,18,${0.3 + 0.35 * lump(i, 4, 4)})` : "rgba(160,140,112,.3)";
+      const a = (lump(i, 1, 7) + 0.05 * Math.sin(i * 0.9)) * TAU, r0 = C * (0.94 + 0.04 * lump(i, 6, 4) * lump(i, 2, 9)), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
+      g.strokeStyle = i % 3 ? `rgba(30,21,14,${0.3 + 0.35 * lump(i, 4, 4)})` : "rgba(140,122,98,.22)";
       g.lineWidth = 0.7 + lump(i, 5, 5) * lump(i, 5, 6) * 5.5;
       g.beginPath(); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1, C + Math.sin(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1); g.stroke();
     }
@@ -772,8 +772,8 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       })
       : barkMaterial();
     add(new THREE.Mesh(geo, bark));
-    // (its cut top: to the trunk's own outline there, the wood flat, the bark round it falling away to its worn edge)
-    const fs = [0.001, 0.3, 0.6, 0.86, 0.92, 0.965, 1], wornAt = [0, 0, 0, 0, 0.05, 0.4, 1], tp: number[] = [], tu: number[] = [], ti: number[] = [];
+    // (its cut top: to the trunk's own outline there, the wood flat, its edge eased, the thin bark round it falling away to its worn edge)
+    const fs = [0.001, 0.3, 0.6, 0.88, 0.94, 0.974, 1], wornAt = [0, 0, 0, 0, 0.04, 0.28, 1], tp: number[] = [], tu: number[] = [], ti: number[] = [];
     fs.forEach((f, j) => {
       for (let k = 0; k <= N; k++) {
         const a = (k / N) * TAU, d = out(a, h) * f;
