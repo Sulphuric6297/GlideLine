@@ -712,11 +712,11 @@ test("each mount's own settings: a platform's width and length, a boulder's ston
   await expect(insp.getByTestId("turn-shape")).toHaveCount(0);
   // A platform: as wide and as long as asked, and it turns
   await insp.getByTestId("basket-mount-platform").click();
-  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("8");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("10");
   await insp.getByRole("spinbutton", { name: "Width", exact: true }).press("Enter");
   await insp.getByRole("spinbutton", { name: "Length", exact: true }).fill("14");
   await insp.getByRole("spinbutton", { name: "Length", exact: true }).press("Enter");
-  expect(await basket()).toMatchObject({ mount: "platform", mountWidth: 8, mountLength: 14 });
+  expect(await basket()).toMatchObject({ mount: "platform", mountWidth: 10, mountLength: 14 });
   await insp.getByRole("button", { name: "Turn right 90°" }).click();
   expect((await basket()).rotation).toBe(90);
   // A boulder: its stone, another shape of the same size, and it turns
@@ -786,17 +786,12 @@ test.describe("on a phone", () => {
     const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
     await page.evaluate(b => { (window as any).__dgEditor().set({ tool: "select" }); (window as any).__dgActions.updateItem(b, { mount: "pyramid", raised: 3 }); (window as any).__dgActions.select(b); }, id);
     const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
-    // (past the bar's first few: under its "more")
-    const open = async (name: RegExp) => {
-      const direct = page.getByRole("button", { name }).first();
-      if (!(await direct.isVisible().catch(() => false))) await page.getByRole("button", { name: /^\+\d+$/ }).first().tap();
-      await page.getByRole("button", { name }).first().tap();
-    };
-    await open(/Material/);
+    // (past the bar's first few: the row slides to them)
+    await page.getByTestId("strip-material").tap();
     await page.getByTestId("mount-material").getByRole("radio", { name: "Stone" }).tap();
     expect((await basket()).mountMaterial).toBe("stone");
     await page.keyboard.press("Escape");
-    await open(/Steps/);
+    await page.getByTestId("strip-mountFill").tap();
     await page.getByTestId("mount-fill").getByRole("radio", { name: "Grass" }).tap();
     expect((await basket()).mountFill).toBe("grass");
   });
