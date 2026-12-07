@@ -398,7 +398,7 @@ export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "moun
   } else if (kind === "pyramid") {
     const n = mountTiersOf(b), top = Math.min(W, 2.6), th = h / n;
     const kindOf = b.mountMaterial ?? "timber";
-    const mats = kindOf === "stone" ? [std("#8a867d", 0.95), std("#7a776f", 0.95), std("#96928a", 0.95)] : kindOf === "concrete" ? [std("#96928a", 0.92)] : [std("#80613f", 0.9), std("#73563a", 0.92), std("#8a6a48", 0.9)];
+    const mats = kindOf === "stone" ? [std("#8a867d", 0.95), std("#7a776f", 0.95), std("#96928a", 0.95)] : kindOf === "concrete" ? [std("#85827a", 0.92)] : [std("#80613f", 0.9), std("#73563a", 0.92), std("#8a6a48", 0.9)];
     // (the dark between its courses; what fills each timber frame)
     const joint = std(kindOf === "timber" ? "#3a2c1e" : "#55524b", 1), fill = std(kindOf === "timber" ? "#6a5a48" : kindOf === "stone" ? "#807c73" : "#a39f95", 1);
     // (timbers 6 in. square, stone in 8 in. courses, concrete poured in one)
@@ -438,7 +438,17 @@ export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "moun
     // (boards across it, a rim joist under its edge, a post at each corner, braces between)
     for (let i = 1; i < Math.round(W / 0.5); i++) add(box(W - 0.04, 0.012, 0.03, timberDark, 0, h + 0.006, -W / 2 + i * 0.5));
     for (const s of [-1, 1]) { add(box(W - 0.2, 0.6, 0.18, timberDark, 0, h - t - 0.3, s * e)); add(box(0.18, 0.6, W - 0.2, timberDark, s * e, h - t - 0.3, 0)); }
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(box(0.42, h + DEEP - t, 0.42, timberDark, sx * e, (h - t - DEEP) / 2, sz * e));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      add(box(0.5, h + DEEP - t, 0.5, timberDark, sx * e, (h - t - DEEP) / 2, sz * e));
+      // (a knee brace from each post up to the joist each way, where there's the height for one)
+      const k = Math.min(1.6, h - t - 0.7, e * 0.8);
+      if (k > 0.6) {
+        const along = add(box(0.2, k * Math.SQRT2, 0.2, timber, sx * (e - k / 2), h - t - 0.6 - k / 2, sz * e));
+        along.rotation.z = -sx * (Math.PI / 4);
+        const across = add(box(0.2, k * Math.SQRT2, 0.2, timber, sx * e, h - t - 0.6 - k / 2, sz * (e - k / 2)));
+        across.rotation.x = sz * (Math.PI / 4);
+      }
+    }
   } else if (kind === "hanging") {
     // (a timber frame over it: two posts, a beam, knee braces; a chain from the beam to its cap)
     const H = h + BASKET.TOP + 2.2, half = 3.4, p = 0.5;
