@@ -5,8 +5,8 @@ import { AmenityItem } from "../types";
 import { PlaceByGps } from "./PlaceByGps";
 import { OnSiteButton } from "./OnSite";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Brush, ChevronDown, ChevronLeft, Copy, Eye, EyeOff, Lock, Maximize2, RotateCcw, RotateCw, Trash2, Unlock, X, Plus } from "lucide-react";
-import { AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, CIRCLE_ONE_FT, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, ROCK_KINDS, WOODS_HEIGHTS, WOODS_HEIGHT_GAP, WOODS_HEIGHT_LIMITS, BASKET_MOUNTS, MOUNT_MATERIALS, MOUNT_ORDER, mountOf, mountTiersOf, mountWidthOf } from "../constants";
+import { Brush, ChevronDown, ChevronLeft, Copy, Eye, EyeOff, Lock, Maximize2, RotateCcw, RotateCw, Shuffle, Trash2, Unlock, X, Plus } from "lucide-react";
+import { AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, CIRCLE_ONE_FT, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, ROCK_KINDS, WOODS_HEIGHTS, WOODS_HEIGHT_GAP, WOODS_HEIGHT_LIMITS, BASKET_MOUNTS, MOUNT_FILLS, MOUNT_MATERIALS, MOUNT_ORDER, mountFillOf, mountFills, mountLengthOf, mountOf, mountTiersOf, mountTurns, mountWidthLabel, mountWidthMin, mountWidthOf, ROCK_STONES, STONE_ORDER, stoneShown } from "../constants";
 import { mountPicture } from "../lib/mountPictures";
 import { Thumbs } from "./MapLookPanel";
 import { BAND_COLORS } from "../three/courseModels";
@@ -939,7 +939,7 @@ function ItemInspector({ item, bare = false }: { item: CourseItem; bare?: boolea
           {(() => {
             // (what it stands on: in the ground, or raised on a mount, each with its own settings)
             const mount = mountOf(item);
-            const pick = (m: BasketMount | null) => set(m ? { mount: m, raised: item.raised || BASKET_MOUNTS[m].height, mountWidth: undefined } : { mount: undefined, raised: undefined, mountWidth: undefined, mountTiers: undefined, mountMaterial: undefined });
+            const pick = (m: BasketMount | null) => set(m ? { mount: m, raised: item.raised || BASKET_MOUNTS[m].height, mountWidth: undefined, mountLength: undefined } : { mount: undefined, raised: undefined, mountWidth: undefined, mountLength: undefined, mountTiers: undefined, mountMaterial: undefined, mountFill: undefined, mountStone: undefined, mountSeed: undefined });
             return (
               <>
                 <Field label="Mount" help="tee-basket">
@@ -949,10 +949,19 @@ function ItemInspector({ item, bare = false }: { item: CourseItem; bare?: boolea
                 {mount === "pyramid" && (
                   <>
                     <Field label="Tiers"><Segmented label="Tiers" value={mountTiersOf(item)} onChange={v => set({ mountTiers: v === 3 ? undefined : v })} options={[2, 3, 4, 5].map(v => ({ value: v, label: String(v) }))} /></Field>
-                    <Field label="Material"><Segmented label="Material" value={item.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, label: MOUNT_MATERIALS[v] }))} /></Field>
+                    <Field label="Material"><ChipPick label="Material" testid="mount-material" value={item.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v, mountFill: undefined })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, ...MOUNT_MATERIALS[v] }))} /></Field>
+                    {mountFillOf(item) && <Field label="Fill"><ChipPick label="Fill" testid="mount-fill" value={mountFillOf(item)!} onChange={v => set({ mountFill: v === mountFills(item.mountMaterial)[0] ? undefined : v })} options={mountFills(item.mountMaterial).map(v => ({ value: v, ...MOUNT_FILLS[v] }))} /></Field>}
                   </>
                 )}
-                {mount && BASKET_MOUNTS[mount].width && <Field label={mount === "platform" ? "Width" : "Base width"}>{lenIn("Base width", Math.round(mountWidthOf(item) * 2) / 2, 3, 60, v => set({ mountWidth: Math.max(3, v) }, false))}</Field>}
+                {mount && BASKET_MOUNTS[mount].width && <Field label={mountWidthLabel(mount)}>{lenIn(mountWidthLabel(mount), Math.round(mountWidthOf(item) * 2) / 2, mountWidthMin(mount), 60, v => set({ mountWidth: Math.max(mountWidthMin(mount), v) }, false))}</Field>}
+                {mount === "platform" && <Field label="Length">{lenIn("Length", Math.round(mountLengthOf(item) * 2) / 2, 3, 60, v => set({ mountLength: Math.max(3, v) }, false))}</Field>}
+                {mount === "boulder" && (
+                  <>
+                    <Field label="Stone"><ChipPick label="Stone" testid="mount-stone" value={item.mountStone ?? "granite"} onChange={v => set({ mountStone: v === "granite" ? undefined : v })} options={STONE_ORDER.map(k => ({ value: k, label: ROCK_STONES[k].label, color: stoneShown(k) }))} /></Field>
+                    <div className="mb-2.5"><Button small onClick={() => set({ mountSeed: Math.floor(Math.random() * 9999) + 1 })} title="A different rock of the same size and stone" testid="mount-new-shape"><Shuffle size={13} /> New shape</Button></div>
+                  </>
+                )}
+                {mountTurns(item) && <TurnButtons item={item} />}
               </>
             );
           })()}

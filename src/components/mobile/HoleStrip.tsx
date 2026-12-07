@@ -7,7 +7,7 @@
 import { useRef, type ReactNode } from "react";
 import { Brush, Navigation, Plus, RotateCw, Scissors, Shuffle, Video } from "lucide-react";
 import { editFlyover } from "../FlyoverSettings";
-import { BASKET_MOUNTS, MOUNT_MATERIALS, MOUNT_ORDER, mountOf, mountTiersOf, mountWidthOf, AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, stoneShown, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, compassPoint, ROCK_KINDS, ROCK_LOOK_ORDER, ROCK_LOOKS, ROCK_ORDER, ROCK_STONES, STONE_ORDER, WOODS_HEIGHTS } from "../../constants";
+import { BASKET_MOUNTS, MOUNT_FILLS, MOUNT_MATERIALS, MOUNT_ORDER, mountFillOf, mountFills, mountOf, mountTiersOf, mountWidthOf, mountLengthOf, mountTurns, mountWidthLabel, mountWidthMin, AMENITY_KINDS, AMENITY_ORDER, AREA_KINDS, AREA_ORDER, FIELD_KINDS, LINE_KINDS, PATH_SURFACES, PIN_POSITIONS, STRUCTURE_KINDS, STRUCTURE_ORDER, stoneShown, TEE_LEVELS, TEE_ORDER, TEE_SURFACES, compassPoint, ROCK_KINDS, ROCK_LOOK_ORDER, ROCK_LOOKS, ROCK_ORDER, ROCK_STONES, STONE_ORDER, WOODS_HEIGHTS } from "../../constants";
 import { bendOwner, holeBaskets, holeLabel, holeTees, teeAim } from "../../lib/course";
 import { holeClears } from "../../lib/lidar";
 import { holeStats } from "../../lib/holeStats";
@@ -230,14 +230,22 @@ export function useItemSettings(item: CourseItem): BarSetting[] {
     // (what it stands on: in the ground, or raised on a mount, each with its own settings)
     const mount = mountOf(b);
     // (all eight at once, as pictures: the same picker as the computer's panel)
-    const pickMount = (m: BasketMount | null) => set(m ? { mount: m, raised: b.raised || BASKET_MOUNTS[m].height, mountWidth: undefined } : { mount: undefined, raised: undefined, mountWidth: undefined, mountTiers: undefined, mountMaterial: undefined });
+    const pickMount = (m: BasketMount | null) => set(m ? { mount: m, raised: b.raised || BASKET_MOUNTS[m].height, mountWidth: undefined, mountLength: undefined } : { mount: undefined, raised: undefined, mountWidth: undefined, mountLength: undefined, mountTiers: undefined, mountMaterial: undefined, mountFill: undefined, mountStone: undefined, mountSeed: undefined });
     out.push({ id: "mount", name: "Mount", value: mount ? BASKET_MOUNTS[mount].label : "In ground", control: <div className="px-1.5 pt-1"><Thumbs label="Mount" testid="basket-mount" cols={4} items={([null, ...MOUNT_ORDER] as (BasketMount | null)[]).map(m => ({ id: m ?? "ground", label: m ? BASKET_MOUNTS[m].label : "In the ground", img: mountPicture(m), on: mount === m, pick: () => pickMount(m) }))} /></div> });
     if (mount) dial("raised", "Height", fmtSize(b.raised ?? 0, u), { label: "Height above the ground", value: b.raised ?? 0, min: 0.5, max: 30, step: 0.5, format: v => `${fmtSize(v, u)} up`, onChange: v => live({ raised: v }), onDone: done });
     if (mount === "pyramid") {
       out.push({ id: "tiers", name: "Tiers", value: mountTiersOf(b), control: <Segmented label="Tiers" value={mountTiersOf(b)} onChange={v => set({ mountTiers: v === 3 ? undefined : v })} options={[2, 3, 4, 5].map(v => ({ value: v, label: String(v) }))} /> });
-      out.push({ id: "material", name: "Material", value: MOUNT_MATERIALS[b.mountMaterial ?? "timber"], control: <Segmented label="Material" value={b.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, label: MOUNT_MATERIALS[v] }))} /> });
+      out.push({ id: "material", name: "Material", value: MOUNT_MATERIALS[b.mountMaterial ?? "timber"].label, control: <ChipPick label="Material" testid="mount-material" value={b.mountMaterial ?? "timber"} onChange={v => set({ mountMaterial: v === "timber" ? undefined : v, mountFill: undefined })} options={(Object.keys(MOUNT_MATERIALS) as MountMaterial[]).map(v => ({ value: v, ...MOUNT_MATERIALS[v] }))} /> });
+      const fill = mountFillOf(b);
+      if (fill) out.push({ id: "mountFill", name: "Fill", value: MOUNT_FILLS[fill].label, control: <ChipPick label="Fill" testid="mount-fill" value={fill} onChange={v => set({ mountFill: v === mountFills(b.mountMaterial)[0] ? undefined : v })} options={mountFills(b.mountMaterial).map(v => ({ value: v, ...MOUNT_FILLS[v] }))} /> });
     }
-    if (mount && BASKET_MOUNTS[mount].width) dial("mountWidth", "Width", fmtSize(mountWidthOf(b), u), { label: mount === "platform" ? "Width" : "Base width", value: Math.round(mountWidthOf(b) * 2) / 2, min: 3, max: 60, step: 0.5, format: v => `${fmtSize(v, u)} wide`, onChange: v => live({ mountWidth: v }), onDone: done });
+    if (mount && BASKET_MOUNTS[mount].width) dial("mountWidth", "Width", fmtSize(mountWidthOf(b), u), { label: mountWidthLabel(mount), value: Math.round(mountWidthOf(b) * 2) / 2, min: mountWidthMin(mount), max: 60, step: 0.5, format: v => `${fmtSize(v, u)} wide`, onChange: v => live({ mountWidth: v }), onDone: done });
+    if (mount === "platform") dial("mountLength", "Length", fmtSize(mountLengthOf(b), u), { label: "Length", value: Math.round(mountLengthOf(b) * 2) / 2, min: 3, max: 60, step: 0.5, format: v => `${fmtSize(v, u)} long`, onChange: v => live({ mountLength: v }), onDone: done });
+    if (mount === "boulder") {
+      out.push({ id: "mountStone", name: "Stone", value: ROCK_STONES[b.mountStone ?? "granite"].label, control: <ChipPick label="Stone" testid="mount-stone" value={b.mountStone ?? "granite"} onChange={v => set({ mountStone: v === "granite" ? undefined : v })} options={STONE_ORDER.map(k => ({ value: k, label: ROCK_STONES[k].label, color: stoneShown(k) }))} /> });
+      out.push({ id: "mountShape", name: "Shape", value: <Shuffle size={15} />, run: () => set({ mountSeed: Math.floor(Math.random() * 9999) + 1 }) });
+    }
+    if (mountTurns(b)) { const r = Math.round(b.rotation ?? 0); dial("mountTurn", "Turn", deg(r), { label: "Turn", value: r, min: -720, max: 720, step: 1, format: v => `Turned ${deg(v)}`, onChange: v => live({ rotation: v }), onDone: done }); }
     out.push({ id: "band", name: "Band", value: b.band ? <span className="w-3 h-3 rounded-full ring-1 ring-black/40" style={{ background: b.band }} /> : "Course's", control: <ChipPick label="Band color" testid="basket-band" value={b.band ?? ""} onChange={v => set({ band: v || undefined })} options={[{ value: "", label: "Course's" }, ...BAND_COLORS.map(([c, name]) => ({ value: c, label: name, color: c }))]} /> });
     out.push({ id: "model", name: "Model", value: b.model ? (b.model.length > 14 ? `${b.model.slice(0, 13)}…` : b.model) : "None", wide: true, control: <div className="p-1.5"><TextInput label="Basket model" testid="basket-model" value={b.model ?? ""} placeholder="Maker and model" onChange={v => live({ model: v.trim() ? v : undefined })} onDone={done} /></div> });
   } else if (item.type === "mando" || item.type === "amenity" || item.type === "dropzone" || item.type === "label") {

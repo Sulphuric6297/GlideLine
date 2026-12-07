@@ -357,6 +357,24 @@ plain("a raised basket's mount is drawn under its mark on the hole page; one in 
   // (a pyramid: a square for each tier)
   const tiers = (n: number) => page({ raised: 3, mount: "pyramid", mountTiers: n }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1].split("<polygon").length - 1;
   plainExpect([tiers(2), tiers(5)]).toEqual([2, 5]);
+  // (what it's made of and what's on its steps: wood round gravel, stone round grass, all grass)
+  const drawn = (over: object) => page({ raised: 3, mount: "pyramid", ...over }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1];
+  plainExpect(drawn({})).toContain('stroke="#5e452d"');
+  plainExpect(drawn({})).toContain('fill="#a39a86"');
+  plainExpect(drawn({ mountFill: "woodchips" })).toContain('fill="#7a5236"');
+  plainExpect(drawn({ mountMaterial: "stone" })).not.toContain("fill-opacity");
+  plainExpect(drawn({ mountMaterial: "stone", mountFill: "grass" })).toContain('stroke="#7d7a72"');
+  plainExpect(drawn({ mountMaterial: "stone", mountFill: "grass" })).toContain("fill-opacity");
+  plainExpect(drawn({ mountMaterial: "grass" })).toContain("fill-opacity");
+  // (a fill that isn't one of its material's is its material's usual: a grass or concrete one has none)
+  plainExpect(drawn({ mountMaterial: "concrete", mountFill: "grass" })).toBe(drawn({ mountMaterial: "concrete" }));
+  // (turned, a pyramid's corners move; a platform is as long as it's set)
+  plainExpect(drawn({ rotation: 45 })).not.toBe(drawn({}));
+  const deck = (over: object) => page({ raised: 4, mount: "platform", ...over }).match(/<g data-mount="platform">(.*?)<\/g>/)![1];
+  plainExpect(deck({ mountWidth: 8, mountLength: 14 })).not.toBe(deck({ mountWidth: 8 }));
+  // (a round stump and a mound don't turn)
+  const stump = (over: object) => page({ raised: 2, mount: "stump", ...over }).match(/<g data-mount="stump">(.*?)<\/g>/)![1];
+  plainExpect(stump({ rotation: 45 })).toBe(stump({}));
   // (a mount with no height is no mount)
   plainExpect(page({ mount: "pyramid" })).not.toContain("data-mount");
 });

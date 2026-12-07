@@ -105,6 +105,12 @@ export class Ground {
     return changed;
   }
 
+  /** The hill shading laid over the ground now (its picture and how much of it shows), or null. */
+  get shading() {
+    const m = this.shade?.material as THREE.MeshBasicMaterial | undefined;
+    return m?.map ? { map: m.map, opacity: m.opacity } : null;
+  }
+
   /** The painted map on the ground now (loaded), or null. */
   get paintedTexture() {
     return this.painted;

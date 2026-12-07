@@ -2,7 +2,7 @@
 // zone signs, benches, cans, kiosks and so on. Built from simple shapes; materials are shared.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, moundRise, mountOf, mountTiersOf, mountWidthOf } from "../constants";
+import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, moundRise, mountFillOf, mountLengthOf, mountOf, mountTurns, mountWidthOf, pyramidShape } from "../constants";
 import type { AmenityKind, BasketItem, RockItem, TeeItem } from "../types";
 import { createRock, rockShape } from "./rocks";
 import { builtMaterial } from "./structures";
@@ -325,7 +325,7 @@ const bandMaterial = (color: string, number?: string) =>
 
 /** A basket at real size (about 4.7 ft tall): pole, wire tray, chains and a colored top band
  * with the hole's number. */
-export const createBasket = (bandColor: string, number?: string, on?: Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountTiers" | "mountMaterial">, look?: MountLook) => {
+export const createBasket = (bandColor: string, number?: string, on?: MountOf, look?: MountLook) => {
   const all = (basketShapes ??= makeBasketShapes());
   const mount = on ? mountOf(on) : null;
   // (hung: no pole under its tray)
@@ -362,6 +362,8 @@ export const createBasket = (bandColor: string, number?: string, on?: Pick<Baske
     // (its foot is `raised` above the ground: what it stands on reaches down to it)
     const under = createBasketMount(on, look);
     under.position.y = -(on.raised ?? 0);
+    // (turned where it has a side to face; the basket itself is the same all round)
+    if (mountTurns(on)) under.rotation.y = (-(on.rotation ?? 0) * Math.PI) / 180;
     g.add(under);
   }
   return g;
@@ -374,9 +376,14 @@ const lump = (x: number, y: number, z: number) => { const v = Math.sin(x * 12.98
  * pole; a grassed mound; a stepped pyramid of timber, stone or concrete; a stump; a boulder; a deck
  * on posts; or a timber frame it hangs from. Each goes a little into the ground, so a slope never
  * shows under it. */
+/** What of a basket its mount is made from. */
+export type MountOf = Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountLength" | "mountTiers" | "mountMaterial" | "mountFill" | "mountStone" | "mountSeed" | "rotation">;
 export type MountLook = {
-  /** The ground's own grass, for a mound (unset: plain green). */
+  /** The ground's own grass, for a mound or a pyramid's grass (unset: plain green). */
   grass?: THREE.Material;
+  /** The paths' own gravel and wood chips, for a pyramid's steps (unset: plain). */
+  gravel?: THREE.Material;
+  woodchips?: THREE.Material;
   /** Called when a boulder's finer shape is ready. */
   done?: () => void;
 };
@@ -393,6 +400,19 @@ const ftBox = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0,
     if (up && f !== 2 && f !== 3) uv.setXY(i, v, u); else uv.setXY(i, u, v);
   }
   return mesh;
+};
+
+/** A square turf bank (ft): `a` its half-width at the bottom (`y0`), `b` at the top (`y1`). Lit
+ * a little more as the lawn round it is than as a block: its banks light and dark enough to show
+ * its steps, its sunny side never glaring. */
+const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Material) => {
+  const geo = new THREE.CylinderGeometry(b * Math.SQRT2, a * Math.SQRT2, y1 - y0, 4, 1).toNonIndexed();
+  geo.rotateY(Math.PI / 4);
+  geo.computeVertexNormals();
+  const nor = geo.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.62).add(new THREE.Vector3(0, 0.38, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
+  geo.translate(0, (y0 + y1) / 2, 0);
+  return new THREE.Mesh(geo, m);
 };
 
 /** A stump's cut top: rings round its heart, a check or two. */
@@ -432,13 +452,14 @@ const endGrain = () => mat("mount:endgrain", () => {
  * concrete; a stump; a boulder; a deck on posts; or a timber frame it hangs from. Built of the
  * app's own materials (the deck builder's timber, boards, stone and concrete; the trees' bark; a
  * rock). Each goes a little into the ground, so a slope never shows under it. */
-export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountTiers" | "mountMaterial">, look?: MountLook) => {
+export const createBasketMount = (b: MountOf, look?: MountLook) => {
   const g = new THREE.Group();
   g.name = "mount";
   const kind = mountOf(b), h = b.raised ?? 0, W = mountWidthOf(b), DEEP = 1.5;
   const add = <T extends THREE.Mesh>(o: T) => { o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
   const timber = builtMaterial("timber"), deck = builtMaterial("deck"), stone = builtMaterial("stone"), concrete = builtMaterial("concrete");
   const steel = std("#868d93", 0.48, 0.7);
+  const lawn = () => look?.grass ?? mat("mount:grass", () => new THREE.MeshLambertMaterial({ color: "#5d7a3c", side: THREE.DoubleSide }));
   if (kind === "pole") {
     add(cyl(BASKET.POLE_R, BASKET.POLE_R, h + 0.5, steel, 0, -0.5, 0, 14));
     // (its footing: a concrete collar at the ground, the sleeve the pole locks into)
@@ -452,24 +473,40 @@ export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "moun
     const geo = new THREE.LatheGeometry(pts, 56), nor = geo.attributes.normal, v = new THREE.Vector3();
     // (lit more as the lawn round it is than as a dome: its sunny side never glares, as the grass on it doesn't)
     for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.3).add(new THREE.Vector3(0, 0.7, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
-    const o = add(new THREE.Mesh(geo, look?.grass ?? mat("mount:grass", () => new THREE.MeshLambertMaterial({ color: "#5d7a3c", side: THREE.DoubleSide }))));
+    const o = add(new THREE.Mesh(geo, lawn()));
     o.name = "mound";
     // (its own shade would stripe its easy slope)
     o.castShadow = false;
   } else if (kind === "pyramid") {
-    const n = mountTiersOf(b), top = Math.min(W, 2.6), th = h / n, of = b.mountMaterial ?? "timber";
-    // (what fills a timber frame: packed gravel)
-    const fill = std("#7b7468", 1);
+    const s = pyramidShape(b), { n, th } = s, of = b.mountMaterial ?? "timber", filled = mountFillOf(b);
+    // (the built concrete a shade down: in full sun a pale slab this big glares)
+    const tinted = (key: string, color: string) => mat(key, () => { const m = (concrete as THREE.MeshStandardMaterial).clone(); m.color.set(color); m.userData.shared = true; return m; });
+    const poured = tinted("mount:poured", "#b9b6ae"), capstone = tinted("mount:capstone", "#a9a59b");
+    // (what fills a wood or stone frame's steps: packed gravel, wood chips, or the lawn)
+    const fill = filled === "grass" ? lawn() : filled === "woodchips" ? look?.woodchips ?? std("#7a5236", 1) : look?.gravel ?? std("#7b7468", 1);
     for (let i = 0; i < n; i++) {
-      const w = n === 1 ? W : W - ((W - top) * i) / (n - 1), y0 = i * th, low = i === 0 ? DEEP : 0;
-      if (of !== "timber") { add(ftBox(w, th + low, w, of === "stone" ? stone : concrete, 0, y0 + (th - low) / 2, 0)); continue; }
+      const w = s.width(i), y0 = i * th, low = i === 0 ? DEEP : 0;
+      if (of === "grass") {
+        // (a turf bank, its sides leaning in; the bottom one leans on down into the ground)
+        add(turfBank(w / 2 + (s.bank * low) / th, w / 2 - s.bank, y0 - low, y0 + th, lawn()));
+        continue;
+      }
+      if (of === "concrete" || filled === "slab") {
+        // (stone: each step capped with a slab a little proud of its wall; concrete poured, its own grey)
+        const cap = of === "stone" ? Math.min(0.17, th * 0.3) : 0;
+        add(ftBox(w, th - cap + low, w, of === "stone" ? stone : poured, 0, y0 + (th - cap - low) / 2, 0));
+        if (cap) add(ftBox(w + 0.14, cap, w + 0.14, capstone, 0, y0 + th - cap / 2, 0));
+        continue;
+      }
       // (landscape timbers about 6 in. square, laid in a square, each course lapping the one under it at the corners)
-      const rows = Math.max(1, Math.round(th / 0.5)), rh = th / rows, t = Math.min(0.5, w / 3);
+      const rows = of === "stone" ? 1 : Math.max(1, Math.round(th / 0.5)), rh = th / rows, t = s.wall, gap = of === "stone" ? 0 : 0.02;
+      // (stone: a dry-laid wall round each step, as thick as a stone)
+      const wall = of === "stone" ? stone : timber;
       for (let r = 0; r < rows; r++) {
         const y = y0 + r * rh + rh / 2, under = r === 0 ? low : 0, lap = (i + r) % 2 === 0;
         for (const s of [-1, 1]) {
-          add(ftBox(lap ? w : w - 2 * t, rh - 0.02 + under, t, timber, 0, y - under / 2, s * (w / 2 - t / 2)));
-          add(ftBox(t, rh - 0.02 + under, lap ? w - 2 * t : w, timber, s * (w / 2 - t / 2), y - under / 2, 0));
+          add(ftBox(lap ? w : w - 2 * t, rh - gap + under, t, wall, 0, y - under / 2, s * (w / 2 - t / 2)));
+          add(ftBox(t, rh - gap + under, lap ? w - 2 * t : w, wall, s * (w / 2 - t / 2), y - under / 2, 0));
         }
       }
       if (w > 2 * t + 0.1) { const top2 = add(box(w - 2 * t + 0.02, th + low, w - 2 * t + 0.02, fill, 0, y0 + (th - low) / 2 - 0.05, 0)); top2.castShadow = false; }
@@ -496,7 +533,7 @@ export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "moun
     cap.castShadow = false;
   } else if (kind === "boulder") {
     // (one of the app's own rocks, a third of it in the ground, stretched so its top by the pole is at the basket's foot)
-    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.5, buried: 0.33, edges: 0.35, seed: 1 + Math.round(lump(W, h, 3) * 60) };
+    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: b.mountStone ?? "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.5, buried: 0.33, edges: 0.35, seed: b.mountSeed ?? 1 + Math.round(lump(W, h, 3) * 60) };
     const pos = rockShape(it, 0.42).attributes.position;
     let top = 0;
     for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i), pos.getZ(i)) < Math.max(0.5, W * 0.1)) top = Math.max(top, pos.getY(i));
@@ -505,23 +542,25 @@ export const createBasketMount = (b: Pick<BasketItem, "raised" | "mount" | "moun
     g.add(rock);
   } else if (kind === "platform") {
     // (a deck: boards on joists, a rim joist round its edge, a post at each corner braced each way)
-    const t = 0.13, e = W / 2 - 0.45, rim = 0.62;
-    add(ftBox(W, t, W, deck, 0, h - t / 2, 0));
-    for (const s of [-1, 1]) { add(ftBox(W - 0.1, rim, 0.17, timber, 0, h - t - rim / 2, s * (W / 2 - 0.14))); add(ftBox(0.17, rim, W - 0.1, timber, s * (W / 2 - 0.14), h - t - rim / 2, 0)); }
-    for (let j = 1; j < Math.round(W / 1.33); j++) add(ftBox(0.13, rim - 0.06, W - 0.4, timber, -W / 2 + (j * W) / Math.round(W / 1.33), h - t - rim / 2, 0)).castShadow = false;
+    const t = 0.13, L = mountLengthOf(b), ex = W / 2 - 0.45, ez = L / 2 - 0.45, rim = 0.62;
+    // (its boards run across its shorter side)
+    const top = add(ftBox(L >= W ? L : W, t, L >= W ? W : L, deck, 0, h - t / 2, 0));
+    if (L >= W) top.rotation.y = Math.PI / 2;
+    for (const s2 of [-1, 1]) { add(ftBox(W - 0.1, rim, 0.17, timber, 0, h - t - rim / 2, s2 * (L / 2 - 0.14))); add(ftBox(0.17, rim, L - 0.1, timber, s2 * (W / 2 - 0.14), h - t - rim / 2, 0)); }
+    for (let j = 1; j < Math.round(W / 1.33); j++) add(ftBox(0.13, rim - 0.06, L - 0.4, timber, -W / 2 + (j * W) / Math.round(W / 1.33), h - t - rim / 2, 0)).castShadow = false;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      add(ftBox(0.5, h + DEEP - t, 0.5, timber, sx * e, (h - t - DEEP) / 2, sz * e, true));
-      const k = Math.min(1.6, h - t - rim - 0.3, e * 0.8);
+      add(ftBox(0.5, h + DEEP - t, 0.5, timber, sx * ex, (h - t - DEEP) / 2, sz * ez, true));
+      const k = Math.min(1.6, h - t - rim - 0.3, Math.min(ex, ez) * 0.8);
       if (k > 0.6) {
-        const along = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * (e - k / 2), h - t - rim - k / 2, sz * e, true));
+        const along = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * (ex - k / 2), h - t - rim - k / 2, sz * ez, true));
         along.rotation.z = sx * (Math.PI / 4);
-        const across = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * e, h - t - rim - k / 2, sz * (e - k / 2), true));
+        const across = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * ex, h - t - rim - k / 2, sz * (ez - k / 2), true));
         across.rotation.x = -sz * (Math.PI / 4);
       }
     }
   } else if (kind === "hanging") {
     // (a timber frame over it: two posts, a beam past them, knee braces; a chain from an eye bolt to its cap)
-    const H = h + BASKET.TOP + 2.2, half = 3.4, p = 0.5;
+    const H = h + BASKET.TOP + 2.2, half = W / 2, p = 0.5;
     for (const s of [-1, 1]) {
       add(ftBox(p, H + DEEP, p, timber, s * half, (H - DEEP) / 2, 0, true));
       const brace = add(ftBox(0.3, 2.3, 0.3, timber, s * (half - 0.82), H - 0.82, 0, true));

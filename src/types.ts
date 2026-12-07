@@ -10,7 +10,9 @@ export type PinPosition = "A" | "B" | "C" | "D";
 /** What a raised basket stands on (or hangs from). */
 export type BasketMount = "pole" | "mound" | "pyramid" | "stump" | "boulder" | "platform" | "hanging";
 /** What a pyramid under a basket is built of. */
-export type MountMaterial = "timber" | "stone" | "concrete";
+export type MountMaterial = "timber" | "stone" | "concrete" | "grass";
+/** What's on a wood or stone pyramid's steps (a stone one's usual: capstone slabs). */
+export type MountFill = "gravel" | "grass" | "woodchips" | "slab";
 
 export interface BaseItem {
   id: string;
@@ -64,8 +66,15 @@ export interface BasketItem extends BaseItem {
   mountTiers?: number;
   /** A pyramid's material (unset: timber). */
   mountMaterial?: MountMaterial;
+  /** What fills a wood or stone pyramid's steps (unset: gravel in wood, capstones on stone). */
+  mountFill?: MountFill;
   /** Its mount's width on the ground, ft (unset: the mount's usual for its height). */
   mountWidth?: number;
+  /** A platform's other side, ft (unset: square). */
+  mountLength?: number;
+  /** A boulder's stone (unset: granite) and its shape's seed (unset: its size's own). */
+  mountStone?: RockStone;
+  mountSeed?: number;
   /** Its own band color (unset: the course's). */
   band?: string;
 }
