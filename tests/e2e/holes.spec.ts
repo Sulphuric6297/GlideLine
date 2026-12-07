@@ -689,6 +689,8 @@ test("a click on what a basket stands on picks the basket: its mound, well out f
   await page.keyboard.press("Escape");
   const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
   // (well to the side of the pole, off the throw line: past where a basket's own mark is picked)
+  await page.evaluate(b => (window as any).__dgView.zoomTo(b), id);
+  await page.waitForTimeout(900);
   const pole = await screenOf(page, 800, 600);
   const at = { x: pole.x, y: pole.y + 34 };
   const feet = Math.abs((await planAt(page, at.x, at.y)).y - 600);
