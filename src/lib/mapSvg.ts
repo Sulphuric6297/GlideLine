@@ -1476,9 +1476,9 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       } else if (mount === "stump") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#b89572" stroke="#5b4634" stroke-width="${n(Math.max(0.8 * ts, 0.3))}"/>`;
       else if (mount === "boulder") under = `<polygon points="${pts([[-1, 0.1], [-0.72, -0.62], [-0.1, -0.86], [0.62, -0.6], [1, 0.02], [0.7, 0.66], [0.02, 0.84], [-0.66, 0.6]].map(([u, v]) => at((u * mw) / 2, (v * mw * 0.86) / 2)))}" fill="${stoneShown(b.mountStone ?? "granite")}" stroke="#55524b" stroke-width="${sw}" stroke-linejoin="round"/>`;
       else if (mount === "platform") under = `<polygon points="${sq(mw, mountLengthOf(b))}" fill="#a07c5a" stroke="#4d3826" stroke-width="${sw}" stroke-linejoin="round"/>`;
-      else if (mount === "hanging") { const a = at(-mw / 2 - 0.6, 0), c = at(mw / 2 + 0.6, 0); const post = n(Math.max(0.5 * k, 1.1 * ts)), e = at(-mw / 2, 0), f = at(mw / 2, 0);
+      else if (mount === "hanging") { const a = at(-mw / 2 - 0.6, 0), c = at(mw / 2 + 0.6, 0); const post = n(Math.max(0.6 * k, 1.3 * ts)), e = at(-mw / 2, 0), f = at(mw / 2, 0);
         // (the beam, and a post at each end of it)
-        under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.55 * k, 0.6 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
+        under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
     sym.push(`<g opacity="${o}">${under}${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);

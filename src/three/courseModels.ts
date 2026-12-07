@@ -504,6 +504,13 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     });
     // (what fills a wood or stone frame's steps: packed gravel, wood chips, or the lawn)
     const fill = filled === "grass" ? lawn() : filled === "woodchips" ? look?.woodchips ?? std("#7a5236", 1) : look?.gravel ?? std("#7b7468", 1);
+    // (the bottom tier's stone counts its courses from the ground up, as the tiers over it do from
+    // their own feet: what's buried isn't counted, or it showed other rows of the stone than they do)
+    const fromFoot = <T extends THREE.Mesh>(o: T, sunk: number) => {
+      const uv = o.geometry.attributes.uv;
+      if (sunk && of === "stone") for (let k = 0; k < 24; k++) if (k < 8 || k >= 16) uv.setY(k, uv.getY(k) - sunk);
+      return o;
+    };
     for (let i = 0; i < n; i++) {
       const w = s.width(i), y0 = i * th, low = i === 0 ? DEEP : 0;
       if (of === "grass") {
@@ -514,7 +521,7 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       if (of === "concrete" || filled === "slab") {
         // (stone: each step capped with a slab a little proud of its wall; concrete poured, its own grey)
         const cap = of === "stone" ? Math.min(0.17, th * 0.3) : 0;
-        add(ftBox(w, th - cap + low, w, of === "stone" ? coursed : poured, 0, y0 + (th - cap - low) / 2, 0));
+        add(fromFoot(ftBox(w, th - cap + low, w, of === "stone" ? coursed : poured, 0, y0 + (th - cap - low) / 2, 0), low));
         if (cap) add(ftBox(w + 0.14, cap, w + 0.14, capstone, 0, y0 + th - cap / 2, 0));
         continue;
       }
@@ -525,8 +532,8 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       for (let r = 0; r < rows; r++) {
         const y = y0 + r * rh + rh / 2, under = r === 0 ? low : 0, lap = (i + r) % 2 === 0;
         for (const s of [-1, 1]) {
-          add(ftBox(lap ? w : w - 2 * t, rh - gap + under, t, wall, 0, y - under / 2, s * (w / 2 - t / 2)));
-          add(ftBox(t, rh - gap + under, lap ? w - 2 * t : w, wall, s * (w / 2 - t / 2), y - under / 2, 0));
+          add(fromFoot(ftBox(lap ? w : w - 2 * t, rh - gap + under, t, wall, 0, y - under / 2, s * (w / 2 - t / 2)), under));
+          add(fromFoot(ftBox(t, rh - gap + under, lap ? w - 2 * t : w, wall, s * (w / 2 - t / 2), y - under / 2, 0), under));
         }
       }
       if (w > 2 * t + 0.1) { const top2 = add(box(w - 2 * t + 0.02, th + low, w - 2 * t + 0.02, fill, 0, y0 + (th - low) / 2 - 0.05, 0)); top2.castShadow = false; }
