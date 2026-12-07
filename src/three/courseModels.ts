@@ -461,7 +461,7 @@ const endGrain = () => mat("mount:endgrain", () => {
       g.closePath();
     };
     // (the bark the trunk's own grey brown, so the cut's edge is the trunk's, not a lid on it)
-    g.fillStyle = "#63523f";
+    g.fillStyle = "#544535";
     g.fillRect(0, 0, S, S);
     // (the bark's own furrows, seen end on)
     for (let i = 0; i < 26; i++) {
@@ -683,8 +683,8 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     // (a root every few feet round it, each a rounded ridge about as wide as it stands out, whatever
     // the trunk's size: a big trunk has more roots, not bigger ones)
     const rootN = Math.min(9, Math.max(4, Math.round((TAU * r) / 2.8))) + Math.round(lump(W, h, 1));
-    const roots = Array.from({ length: rootN }, (_, i) => ({ a: ((i + 0.15 + 0.7 * lump(W, i, 2)) / rootN) * TAU, s: 0.45 + 0.55 * lump(h, i, 3), w: Math.min(0.6, (0.62 + 0.3 * lump(W + h, i, 4)) / r) }));
-    const F = Math.min(h * 0.7, Math.max(0.6, r * 0.5)), reach = Math.min(0.38 * r, 0.36 + 0.08 * r) / r;
+    const roots = Array.from({ length: rootN }, (_, i) => ({ a: ((i + 0.15 + 0.7 * lump(W, i, 2)) / rootN) * TAU, s: 0.3 + 0.7 * lump(h, i, 3), w: Math.min(0.6, (0.58 + 0.3 * lump(W + h, i, 4)) / r) }));
+    const F = Math.min(h * 0.7, Math.max(0.6, r * 0.5)), reach = Math.min(0.4 * r, 0.4 + 0.1 * r) / r;
     const out = (a: number, y: number) => {
       const e = Math.min(1.25, Math.max(0, 1 - y / F)), t = Math.min(1, Math.max(0, 1 - y / h));
       let root = 0;
@@ -721,9 +721,15 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
       for (let j = L - 1; j >= 0; j--) {
         const i = (j * (N + 1) + k) * 3, q = i + (N + 1) * 3;
         if (j < L - 1) run += Math.hypot(pos[i] - pos[q], pos[i + 1] - pos[q + 1], pos[i + 2] - pos[q + 2]);
-        uvs[(i / 3) * 2] = (k / N) * around;
         uvs[(i / 3) * 2 + 1] = 1 - run / TILE;
       }
+    }
+    // (and round it by each level's own outline, not by the angle: a root's flanks, long for their
+    // angle, get their share of the picture, and its furrows follow the roots out)
+    for (let j = 0; j < L; j++) {
+      const at = (k: number) => (j * (N + 1) + k) * 3, girth = [0];
+      for (let k = 1; k <= N; k++) girth.push(girth[k - 1] + Math.hypot(pos[at(k)] - pos[at(k - 1)], pos[at(k) + 2] - pos[at(k - 1) + 2]));
+      for (let k = 0; k <= N; k++) uvs[(j * (N + 1) + k) * 2] = (girth[k] / girth[N]) * around;
     }
     for (let j = 0; j < L - 1; j++) for (let k = 0; k < N; k++) {
       const p = j * (N + 1) + k, q = p + N + 1;
@@ -762,7 +768,7 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
           return c;
         };
         // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
-        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#d6ccc0", vertexColors: true, transparent: true, forceSinglePass: true });
+        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#c9c4bc", vertexColors: true, transparent: true, forceSinglePass: true });
       })
       : barkMaterial();
     add(new THREE.Mesh(geo, bark));
@@ -787,30 +793,33 @@ export const createBasketMount = (b: MountOf, look?: MountLook) => {
     joined(top.attributes.normal, fs.length);
     const cap = add(new THREE.Mesh(top, endGrain()));
     cap.castShadow = false;
-    // (bare earth against its foot, where the trunk's shade and its roots keep the grass off: a low
-    // collar of it, its edge wandering, sloping away into the ground. The grass round that is the
-    // lawn's own, left long where no mower reaches: see grassMaps)
+    // (its shade on the ground against its foot, where the light never reaches: dark at the bark,
+    // fading out over a foot or so, its edge wandering; no hard line where trunk meets lawn, seen
+    // from above either. The grass round it is the lawn's own, left long where no mower reaches:
+    // see grassMaps)
     const sp: number[] = [], sc: number[] = [], si: number[] = [];
-    for (let j = 0; j < 3; j++) for (let k = 0; k <= N; k++) {
-      const a = (k / N) * TAU, n1 = 0.5 + 0.25 * Math.sin(5 * a + tiltA) + 0.25 * Math.sin(11 * a + 2 * tiltA), n2 = lump(k % N, W, 9);
-      const d = j === 0 ? out(a, 0.16) * 0.985 : out(a, 0) + (j === 1 ? 0.04 + 0.12 * n1 + 0.04 * n2 : 0.24 + 0.2 * n1 + 0.06 * n2);
-      sp.push(Math.cos(a) * d, j === 0 ? 0.16 : j === 1 ? 0.035 : -0.6, Math.sin(a) * d);
-      const tone = (j === 0 ? 0.62 : 0.9) * (0.85 + 0.3 * n2);
-      sc.push(tone, tone, tone);
-    }
-    for (let j = 0; j < 2; j++) for (let k = 0; k < N; k++) {
+    const rows: [number, number, number, number][] = [[0, 0, 0.2, 0], [0.04, 0.1, 0.045, 0.62], [0.32, 0.22, 0.035, 0.3], [0.8, 0.4, 0.005, 0]];
+    rows.forEach(([far, wander, y, dark], j) => {
+      for (let k = 0; k <= N; k++) {
+        const a = (k / N) * TAU, n1 = 0.5 + 0.25 * Math.sin(5 * a + tiltA) + 0.25 * Math.sin(11 * a + 2 * tiltA);
+        const d = j === 0 ? out(a, y) + 0.012 : out(a, 0) + far + wander * n1;
+        sp.push(Math.cos(a) * d, y, Math.sin(a) * d);
+        sc.push(1, 1, 1, dark * (0.8 + 0.2 * n1));
+      }
+    });
+    for (let j = 0; j < rows.length - 1; j++) for (let k = 0; k < N; k++) {
       const p = j * (N + 1) + k, q = p + N + 1;
       si.push(p, p + 1, q, p + 1, q + 1, q);
     }
-    const soilGeo = new THREE.BufferGeometry();
-    soilGeo.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
-    soilGeo.setAttribute("color", new THREE.Float32BufferAttribute(sc, 3));
-    soilGeo.setIndex(si);
-    soilGeo.computeVertexNormals();
-    joined(soilGeo.attributes.normal, 3);
-    const soil = add(new THREE.Mesh(soilGeo, mat("mount:stumpsoil", () => new THREE.MeshLambertMaterial({ color: "#2d2b1d", vertexColors: true, transparent: true, forceSinglePass: true }))));
-    soil.name = "soil";
-    soil.castShadow = false;
+    const shadeGeo = new THREE.BufferGeometry();
+    shadeGeo.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    shadeGeo.setAttribute("color", new THREE.Float32BufferAttribute(sc, 4));
+    shadeGeo.setIndex(si);
+    const shade = new THREE.Mesh(shadeGeo, mat("mount:stumpshade", () => new THREE.MeshBasicMaterial({ color: "#11160b", vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    shade.name = "shade";
+    // (never picked: a click on the ground beside a stump is a click on the ground)
+    shade.raycast = () => {};
+    g.add(shade);
     // (the pole's foot: a steel plate lagged down to the wood, the pole in its collar)
     add(cyl(0.34, 0.34, 0.035, steel, 0, h, 0, 24));
     add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.3, steel, 0, h, 0, 14));
