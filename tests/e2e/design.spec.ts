@@ -495,13 +495,45 @@ test("the Lines tool: Line look, each tee's line set its own way, and where line
   await expect(lines.getByTestId("line-off-red")).toHaveText("Off on 1 hole");
   await expect(lines.getByTestId("line-off-blue")).toHaveCount(0);
   if (!(await lines.getByTestId("line-settings-red").isVisible())) await lines.getByTestId("line-open-red").click();
-  await expect(lines.getByTestId("line-settings-red")).toContainText("Off on hole 1");
+  // (Line on holes: a button for each hole, lit where the line is drawn)
+  const chip = lines.getByTestId("line-hole-red-1");
+  await expect(chip).toHaveAttribute("aria-pressed", "false");
   await lines.getByTestId("line-show-all-red").click();
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
   await expect(lines.getByTestId("line-off-red")).toHaveCount(0);
+  await expect(lines.getByTestId("line-show-all-red")).toHaveCount(0);
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
   // (one undo step)
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBe(true);
+  // (hole by hole: a click turns that hole's line on, and off again)
+  await chip.click();
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  await chip.click();
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBe(true);
+  // One hole picked on the course map: pointed at, it's named; clicked, the panel is that hole's
+  const basket = page.locator(`[data-testid=design-page] [data-hole="${hole.id}"]`).last();
+  await basket.hover();
+  await expect(page.getByTestId("hole-hover")).toHaveText("Hole 1");
+  await basket.click();
+  const one = page.getByTestId("hole-panel");
+  await expect(one).toContainText("Hole 1");
+  await expect(page.getByTestId("drawn-on-map")).toHaveCount(0);
+  // (the red line's switch: off on this hole, and on from here)
+  const redSwitch = one.getByTestId("hole-line-red").getByRole("checkbox");
+  await expect(redSwitch).not.toBeChecked();
+  await redSwitch.check();
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  await expect(one.getByTestId("hole-reset")).toBeDisabled();
+  await redSwitch.uncheck();
+  await expect(one.getByTestId("hole-reset")).toBeEnabled();
+  await one.getByTestId("hole-reset").click();
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  // (Esc: back to the whole map's settings)
+  await page.getByTestId("design-page").hover({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Escape");
+  await expect(one).toHaveCount(0);
+  await expect(page.getByTestId("drawn-on-map")).toBeVisible();
 });
 
 plain("Run beside it, painted: another tee's line follows its own route, then keeps a steady lane on the side it came from, never across the main line, and ends in its own arrowhead just behind the main line's", () => {
@@ -1215,6 +1247,31 @@ test.describe("on a phone", () => {
     const width = await page.evaluate(async (url: string) => { const img = new Image(); img.src = url; await img.decode(); return Math.max(img.width, img.height); }, (await painting.getAttribute("href"))!);
     expect(width).toBeLessThanOrEqual(1500);
     expect(width).toBeGreaterThan(1000);
+  });
+  test("a hole tapped on the course map: its bar at the bottom, the tap pressing nothing on it, the hole in sight above it", async ({ page }) => {
+    await blankCourse(page);
+    const id = await page.evaluate(() => {
+      const w = window as any;
+      w.__dgActions.addHole({ x: 300, y: 700 }, { x: 650, y: 700 }, "blue");
+      w.__dgEditor().set({ step: "map", tool: "select" });
+      return w.__dgCourse().holes[0].id;
+    });
+    const basket = page.locator(`[data-testid=design-page] [data-hole="${id}"]`).last();
+    await expect(basket).toBeAttached({ timeout: 30_000 });
+    await basket.tap();
+    const bar = page.getByTestId("hole-bar");
+    await expect(bar).toContainText("Hole 1");
+    // (the tap that picked the hole didn't press the switch that came up under it)
+    await page.waitForTimeout(600);
+    const tee = async () => (await course(page)).items.find((i: any) => i.type === "tee");
+    expect((await tee()).noLine).toBeUndefined();
+    // (the hole above the bar)
+    const b = (await basket.boundingBox())!, top = (await bar.boundingBox())!.y;
+    expect(b.y + b.height).toBeLessThanOrEqual(top);
+    await bar.getByTestId("hole-line-blue").getByRole("checkbox").tap();
+    await expect.poll(async () => (await tee()).noLine).toBe(true);
+    await bar.getByRole("button", { name: "Done" }).tap();
+    await expect(bar).toHaveCount(0);
   });
 });
 

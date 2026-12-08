@@ -1128,7 +1128,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         ];
         fills.push(`<polygon points="${pts(head)}" fill="${pal.line}" stroke="${pal.lineCasing}" stroke-width="${n(px(1))}" opacity="${o}"/>`);
       } else if (!mainTee?.noLine) drawLine(line, mainLs, true, o, basket);
-      out.push(...unders, ...fills);
+      out.push(`<g data-hole="${st.holeId}">`, ...unders, ...fills, `</g>`);
     }
   }
   out.push(`</g>`);
@@ -1437,11 +1437,11 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     if (look !== "classic") {
       // (painted: its line's color, edged in cream, a soft shadow under it)
       const sh = corners.map(q => ({ x: q.x + 0.7 * ts, y: q.y + 1 * ts }));
-      sym.push(`<polygon points="${pts(sh)}" fill="${INK}" fill-opacity="0.4" stroke="${INK}" stroke-opacity="0.4" stroke-width="${n(1.8 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
-      sym.push(`<polygon points="${pts(corners)}" fill="${EARTH[tee.level] ?? lvl.color}" stroke="${CREAM}" stroke-width="${n(1.1 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
+      sym.push(`<g data-hole="${tee.holeId}"><polygon points="${pts(sh)}" fill="${INK}" fill-opacity="0.4" stroke="${INK}" stroke-opacity="0.4" stroke-width="${n(1.8 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
+      sym.push(`<polygon points="${pts(corners)}" fill="${EARTH[tee.level] ?? lvl.color}" stroke="${CREAM}" stroke-width="${n(1.1 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/></g>`);
       continue;
     }
-    sym.push(`<polygon points="${pts(corners)}" fill="${lvl.color}" stroke="${lvl.color === "#f8fafc" ? "#333" : "#111"}" stroke-width="${n(0.9 * ts)}" opacity="${n(o * (mainTees.has(tee.id) ? 1 : 0.85))}"/>`);
+    sym.push(`<g data-hole="${tee.holeId}"><polygon points="${pts(corners)}" fill="${lvl.color}" stroke="${lvl.color === "#f8fafc" ? "#333" : "#111"}" stroke-width="${n(0.9 * ts)}" opacity="${n(o * (mainTees.has(tee.id) ? 1 : 0.85))}"/></g>`);
   }
   for (const b of items.filter(i => i.type === "basket") as BasketItem[]) {
     const p = toScreen(b);
@@ -1481,7 +1481,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
-    sym.push(`<g opacity="${o}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number, under)}`);
+    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number, under)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
     sym.push(`</g>`);
   }

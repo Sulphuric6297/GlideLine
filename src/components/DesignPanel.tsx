@@ -9,6 +9,7 @@ import { AREA_KINDS, TEE_LEVELS } from "../constants";
 import { RESTRICTED } from "../lib/symbols";
 import { MapLookPanel } from "./MapLookPanel";
 import { MapLines } from "./MapLines";
+import { HolePanel } from "./HolePanel";
 import { TeePadsPick, ownTees } from "./OtherTees";
 import { TEE_FADE, activeLayout, followAll, linesOf, withLines } from "../lib/course";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -253,8 +254,11 @@ const MAP_TOOLS: { id: string; label: string; icon: LucideIcon }[] = [
 ];
 /** Which of the course map's tools is open (the whole panel's: none while a phone opens one). */
 const MapTool = createContext<string | null>(null);
+// (the tool open last: back to it after a hole picked on the map gives the panel to that hole)
+let lastTool = "map-style";
 function MapTools({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState("map-style");
+  const [open, setOpen0] = useState(lastTool);
+  const setOpen = (id: string) => { lastTool = id; setOpen0(id); };
   // (Show me, from the help: the tool its setting is in, opened)
   useEffect(() => {
     const on = (e: Event) => {
@@ -299,6 +303,7 @@ export function DesignPanel() {
   const done = () => useCourse.getState().commit();
   // (the tab above the page: what's shared by every download, or one of them alone)
   const tab = useEditor(e => e.designTab);
+  const sel = useEditor(e => e.designSel);
   // (shown whole: the course map's parts as a row of tools; a phone's page tools show one already)
   const whole = !useContext(OnlyGroup);
   const toGeneral = (
@@ -422,7 +427,7 @@ export function DesignPanel() {
       </Section>
         </>
       )}
-      {tab === "map" && (whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
+      {tab === "map" && (sel?.startsWith("hole:") && whole ? <HolePanel holeId={sel.slice(5)} /> : whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
       {tab === "sign" && <PrintPanel t="sign" top={<TeeSignSettings />}>{toGeneral}</PrintPanel>}
       {tab === "page" && <PrintPanel t="page" top={<HolePageLook />}>{toGeneral}</PrintPanel>}
       {tab === "scorecard" && <PrintPanel t="card" top={<ScorecardSettings />}>{toGeneral}</PrintPanel>}

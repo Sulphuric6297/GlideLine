@@ -2551,7 +2551,8 @@ export const paintedFrom = (doc: CourseDoc, under = false) => [
   doc.style.treeKinds ?? null,
   // (under the 3D view: no rocks, and of a rock surface only where it is, not its look)
   doc.items.filter(i => i.type !== "label" && i.type !== "mando" && !(under && i.type === "rock"))
-    .map(i => (under && i.type === "area" && i.kind === "rock" ? { id: i.id, type: i.type, kind: i.kind, points: i.points } : { ...i, label: undefined, locked: undefined })),
+    // (a tee's line on or off isn't painted: switching it doesn't paint the trees again)
+    .map(i => (under && i.type === "area" && i.kind === "rock" ? { id: i.id, type: i.type, kind: i.kind, points: i.points } : { ...i, label: undefined, locked: undefined, ...(i.type === "tee" ? { noLine: undefined } : {}) })),
   doc.holes.map(h => ({ ...h, name: undefined, par: undefined, notes: undefined, flyKeys: undefined, flyover: undefined, sign: undefined }))
 ];
 
