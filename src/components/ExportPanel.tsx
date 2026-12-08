@@ -93,7 +93,7 @@ const minSec = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round
 
 // (sizes by their short names: the full one is the chip's tooltip and the menu row's line)
 const PAPER_SHORT: Record<PaperSize, string> = { letter: "Letter", tabloid: "Tabloid", "18x24": "18 × 24", "24x36": "24 × 36", "36x48": "36 × 48", a4: "A4", a3: "A3" };
-const SIGN_SHORT: Record<SignSize, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4" };
+const SIGN_SHORT: Record<SignSize, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4", a3: "A3" };
 const PAGE_SHORT: Record<HolePageSize, string> = { letter: "Letter", a4: "A4", card: "4 × 6 card", square: "Square" };
 const VIDEO_SHORT: Record<VideoResolution, string> = { "720p": "720p", "1080p": "1080p", "1440p": "1440p", "4k": "4K" };
 const sizes = <K extends string>(all: Record<K, { label: string }>, short: Record<K, string>) => (Object.keys(all) as K[]).map(k => ({ value: k, label: short[k], title: all[k].label }));

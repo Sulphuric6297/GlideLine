@@ -143,6 +143,9 @@ Site and import
   mapped in pieces, cut to the site; Try again when unreachable; update from the Site step).
 - [ ] **Imports bring large stretches of trees, water and grass in as areas** (Woods, Water, grass
   areas), not just single trees.
+- [ ] **Trees from the photo follow the photo**: tree belts and hedgerows along fields and rows of
+  trees along roads come in as trees in a row (not woods blobs, not missing), and woods hug the
+  canopy.
 - [ ] **The map can be made bigger or smaller without losing the design** (holes and features
   stay on the same ground).
 
@@ -231,9 +234,12 @@ Later requests (in the order asked)
 - [ ] **A stretch of a road (or any line) can be taken out**, marked with two clicks like an OB
   stretch.
 
-- [ ] **A site in Denmark comes in on Denmark's own open maps** (Dataforsyningen, free, with a
-  free token kept in the browser): the ground from Danmarks Højdemodel (0.4 m), the trees standing
+- [ ] **A site in Denmark comes in on Denmark's own open maps** (Datafordeler, free, with a
+  free API key kept in the browser; Dataforsyningen's old tokens stopped working at the end of
+  November 2026): the ground from Danmarks Højdemodel (0.4 m), the trees standing
   on it measured from its surface, and the spring orthophoto; open source only, nothing paid.
+- [ ] **The Danish API key is checked when it's saved**: Works, or Not accepted (and not used), or
+  Datafordeler not reached (Try again), so nobody imports hoping a wrong token works.
 - [ ] **European trees and bushes**: beech, and hazel and hawthorn bushes, with Denmark's most
   common kinds (spruce, beech, oak) recommended for a course there.
 
@@ -271,6 +277,31 @@ working in the browser.
   permissions), and **a public course website** that shows the map, the 3D view, tee signs and
   so on, only what the owner approved.
 - [ ] **Several courses on one map** (one park, its courses or layouts drawn on it together).
+
+**Tee signs, third round**
+- [x] **More tee sign designs** (Column, Medallion, Banner), after the owner's examples: a dark or light column beside the
+  hole (course name, a big number, length, par, rules, sponsors under it); a colored column
+  with a round logo, the number in a circle and distance arcs on the hole; the course's name
+  across the top over stacked pills (number, par, one length per tee in its color).
+- [ ] **A better way to design tee signs.**
+- [x] **Tee signs in A3 and A4** (every design, not only Classic).
+- [x] **Room for sponsor logos** (Column, Medallion and Banner have a place for the hole's sponsors; any look can add them).
+- [x] **Designing a tee sign is smooth**: pieces and the page no longer jump.
+- [x] **Switching a tee sign's look doesn't paint the map again** when nothing changed: a painting
+  of the same hole is reused, and paintings are kept in the browser, so they show at once after a
+  reload too.
+- [x] **A tee sign shows only its own hole** by default: other holes' OB, baskets and tees left out
+  (or faded, or shown, as picked), and the key lists only what's on the map.
+- [x] **A tee sign's hole picture zooms inside its frame**: − and + (or two fingers) zoom the map,
+  a drag slides it, and the frame stays as the look has it.
+- [x] **Each look keeps its layout**: picking another look doesn't lose the work; picked again,
+  its layout is back, each hole's own too. The look is the same on every hole; the course's name
+  and the hole's number are laid out the same on every sign, the rest can be laid out per hole.
+- [x] **Text boxes: letter size and alignment** (− and + size the letters only; left, centered,
+  right or justified; top, middle or bottom of the box), and the words fill the box's width in the
+  font they're set in.
+- [x] **Text boxes can be made wider, narrower, taller or shorter** to hold more text (the hole's
+  notes and text added, on tee signs and hole pages; the words wrap and get smaller to fit).
 
 **Editors' changes**
 - [x] **Editors' changes save as they go into a draft of their own**, and go into the course

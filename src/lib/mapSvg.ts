@@ -1490,7 +1490,10 @@ const idOf = (o: object | null | undefined) => {
 // instead of painting it again. A short list; the oldest go.
 declare const __APP_BUILD__: string | undefined;
 const BUILD = typeof __APP_BUILD__ === "string" ? __APP_BUILD__ : "dev";
-const KEPT_INDEX = "poster:index", KEEP_PAINTINGS = 24;
+const KEPT_INDEX = "poster:index", KEPT_VIEWS = "poster:views", KEEP_PAINTINGS = 24;
+/** A kept painting's view and fineness, and what it was painted from besides the view (`rest`):
+ * one that covers another view of the same land shows that one too. */
+type KeptView = { key: string; rest: string; view: MapView; res: number };
 type KeptPainting = { blob: Blob; over: Blob | null; hidden: string[] };
 /** What's in a big object (the terrain, the photo's tree cover, the survey's trees), not which
  * object it is: the same terrain read again next visit is the same terrain. Worked out once each. */
@@ -1523,7 +1526,7 @@ const keptPainting = async (key: string): Promise<KeptPainting | null> => {
 };
 // (one at a time: each updates the list of those kept)
 let keeping: Promise<void> = Promise.resolve();
-const keepPainting = (key: string, value: KeptPainting) => {
+const keepPainting = (key: string, value: KeptPainting, seen?: Omit<KeptView, "key">) => {
   keeping = keeping.then(async () => {
     try {
       await cacheSet(key, value);
@@ -1531,8 +1534,23 @@ const keepPainting = (key: string, value: KeptPainting) => {
       index.push(key);
       while (index.length > KEEP_PAINTINGS) await cacheDelete(index.shift()!);
       await cacheSet(KEPT_INDEX, index);
+      // (and its view, for the views it covers: only those still kept)
+      const views = ((await cacheGet(KEPT_VIEWS)) as KeptView[] | undefined ?? []).filter(v => v.key !== key && index.includes(v.key));
+      if (seen) views.push({ key, ...seen });
+      await cacheSet(KEPT_VIEWS, views);
     } catch { /* no room, or no store: painted again next time */ }
   });
+};
+/** A kept painting of the same land (`rest`) whose view `fits` this one, and its view. */
+const keptCovering = async (rest: string, fits: (v: KeptView) => boolean): Promise<{ found: KeptPainting; view: MapView; res: number } | null> => {
+  try {
+    const views = ((await cacheGet(KEPT_VIEWS)) as KeptView[] | undefined ?? []).filter(v => v.rest === rest && fits(v)).sort((a, b) => a.res - b.res);
+    for (const v of views) {
+      const found = await keptPainting(v.key);
+      if (found) return { found, view: v.view, res: v.res };
+    }
+  } catch { /* no store */ }
+  return null;
 };
 /** Whether the lettering a painting draws (the contours' heights) is in its own font yet: one
  * painted before is drawn again, not kept. */
@@ -1644,12 +1662,32 @@ export const onPainted = (fn: () => void) => {
 };
 /** The painting under way for the live preview (one at a time: a newer one stops it). */
 let livePaint: { key: string; stop: AbortController; ahead: boolean; done: number } | null = null;
-/** The latest painting for each view of the live preview, standing in while a new one paints. */
-const lastForView = new Map<string, string>();
+/** The latest painting for each view of the live preview, standing in while a new one paints (and
+ * the view it was painted for: one of another view that covers this one, placed as it was made). */
+const lastForView = new Map<string, { url: string; view: MapView }>();
 /** The latest live painting of all, and the view it was made for (standing in for a new view). */
 let lastLive: { url: string; view: MapView; doc: string; limit: number } | null = null;
-/** Live paintings (blob URLs), kept apart from those made for print. */
+/** Live paintings (blob URLs), kept apart from those made for print; each with what it depends on
+ * besides the view (`rest`), the view it was painted for and how fine it is (pixels a foot): another
+ * view of the same land it covers as finely (another look's or size's sign of the same hole) shows
+ * it without painting. */
 const liveCache = new Map<string, string>();
+const liveMeta = new Map<string, { rest: string; view: MapView; res: number }>();
+/** Whether a painting made for `had` (`hadRes` pixels a foot) can show `view` (`res` wanted): the
+ * same turn, all of it covered, about as fine or finer (not so much finer its lines look thin). */
+const covers = (had: MapView, hadRes: number, view: MapView, res: number) =>
+  Math.abs(had.rotation - view.rotation) < 1e-6 && hadRes >= res * 0.85 && hadRes <= res * 2.5 && viewCovers(had, view) > 0.999;
+/** How much of the ground `b` shows is in what `a` shows (0..1; the same turn). */
+export const viewCovers = (a: MapView, b: MapView) => {
+  const box = (v: MapView) => {
+    const c = rotatePoint({ x: v.cx, y: v.cy }, -v.rotation), hw = v.width / 2 / v.scale, hh = v.height / 2 / v.scale;
+    return { x0: c.x - hw, x1: c.x + hw, y0: c.y - hh, y1: c.y + hh };
+  };
+  const A = box(a), B = box(b);
+  const w = Math.max(0, Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0)), h = Math.max(0, Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0));
+  const area = (B.x1 - B.x0) * (B.y1 - B.y0);
+  return area > 0 ? (w * h) / area : 0;
+};
 /** The last live painting that failed (not tried again). */
 let failedPaint: string | null = null;
 
@@ -1703,15 +1741,18 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
   // scatter, the terrain's grid)
   const from = [view, look, layers.stats.map(st => [st.holeId, st.line]), paintedFrom(doc), doc.canvas, doc.id, doc.units, doc.site, doc.seed ?? doc.id ?? doc.name, doc.gridSize];
   const key = JSON.stringify([paintLimit, printDensity, idOf(canopy), idOf(doc.terrainHeights), idOf(doc.lidar?.trees), from]);
+  // (and the same without the view: another view of the same land)
+  const rest = JSON.stringify([paintLimit, printDensity, idOf(canopy), idOf(doc.terrainHeights), idOf(doc.lidar?.trees), from.slice(1)]);
   // (kept on this device: by what the terrain, tree cover and survey hold, and the app's build)
   const keptKey = () => `paint:poster:1:${fingerprint(JSON.stringify([BUILD, paintLimit, canopyId(canopy), heightsId(doc.terrainHeights), surveyId(doc.lidar?.trees), from]))}`;
+  const keptRest = () => fingerprint(JSON.stringify([BUILD, paintLimit, canopyId(canopy), heightsId(doc.terrainHeights), surveyId(doc.lidar?.trees), from.slice(1)]));
   // (A live preview may show a picture made for print; a print never uses a live one, which is a
   // blob only this page can read)
   const hit = (paintLive && liveCache.get(key)) || forestCache.get(key);
   const viewKey = JSON.stringify([paintLimit, view, doc.id]);
   if (hit) {
     if (paintLive) {
-      lastForView.set(viewKey, hit);
+      lastForView.set(viewKey, { url: hit, view });
       lastLive = { url: hit, view, doc: doc.id ?? "", limit: paintLimit };
     }
     return { url: hit, view };
@@ -1720,6 +1761,17 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
   // (live: about as many pixels as the screen shows, `paintLimit` along the long side; a big poster
   // isn't painted at print size while it's being designed)
   const density = printDensity !== null ? Math.min(printDensity, Math.sqrt(32e6 / Math.max(1, view.width * view.height))) : Math.min(3, Math.max(0.3, paintLimit / Math.max(view.width, view.height)));
+  const res = density * view.scale;
+  // A live painting of another view of the same land that covers this one as finely: shown as it is
+  if (paintLive) {
+    for (const [k, m] of liveMeta) {
+      const url = liveCache.get(k);
+      if (!url || m.rest !== rest || !covers(m.view, m.res, view, res)) continue;
+      lastForView.set(viewKey, { url, view: m.view });
+      lastLive = { url, view: m.view, doc: doc.id ?? "", limit: paintLimit };
+      return { url, view: m.view };
+    }
+  }
   const opts = { mode: s.forest ?? "everywhere", canopy, style: s, density } as const;
   // A photo-like picture: JPEG keeps it a tenth the size of a PNG
   const keep = (canvas: HTMLCanvasElement) => {
@@ -1774,21 +1826,24 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
     // (painted ahead: only in spare moments, until it's wanted)
     const pace = ahead ? () => ahead(() => !job.ahead) : undefined;
     const kept = keptKey();
-    /** The sharp picture in place: kept for the view, the page drawn again. */
-    const place = (blob: Blob, overPng: Blob | null, hidden: Set<string>) => {
+    /** The sharp picture in place (painted for `pv`: this view, or one that covers it): kept for
+     * the view, the page drawn again. */
+    const place = (blob: Blob, overPng: Blob | null, hidden: Set<string>, pv: MapView = view, pres = res) => {
       const url = URL.createObjectURL(blob);
       if (overPng) keepOver(url, { url: URL.createObjectURL(overPng), hidden });
       liveCache.set(key, url);
-      if (liveCache.size > 6) {
+      liveMeta.set(key, { rest, view: pv, res: pres });
+      if (liveCache.size > 12) {
         const [oldKey, oldUrl] = liveCache.entries().next().value!;
         liveCache.delete(oldKey);
-        for (const [v, u] of lastForView) if (u === oldUrl) lastForView.delete(v);
+        liveMeta.delete(oldKey);
+        for (const [v, u] of lastForView) if (u.url === oldUrl) lastForView.delete(v);
         if (lastLive?.url === oldUrl) lastLive = null;
         URL.revokeObjectURL(oldUrl);
       }
-      lastForView.set(viewKey, url);
+      lastForView.set(viewKey, { url, view: pv });
       if (lastForView.size > 8) lastForView.delete(lastForView.keys().next().value!);
-      lastLive = { url, view, doc: doc.id ?? "", limit: paintLimit };
+      lastLive = { url, view: pv, doc: doc.id ?? "", limit: paintLimit };
       if (livePaint === job) livePaint = null;
       tellProgress();
       paintedListeners.forEach(fn => fn());
@@ -1820,7 +1875,7 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
             await tieOver(url);
             draftUrls.push(url);
             while (draftUrls.length > 3) URL.revokeObjectURL(draftUrls.shift()!);
-            lastForView.set(viewKey, url);
+            lastForView.set(viewKey, { url, view });
             lastLive = { url, view, doc: doc.id ?? "", limit: paintLimit };
             paintedListeners.forEach(fn => fn());
           })
@@ -1843,7 +1898,7 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
         .then(async blob => {
           const hidden = overHidden, overPng = await overBlob;
           // (kept on this device for next time; not one painted before its lettering's font came)
-          if (sure) keepPainting(kept, { blob, over: overPng, hidden: [...hidden] });
+          if (sure) keepPainting(kept, { blob, over: overPng, hidden: [...hidden] }, { rest: keptRest(), view, res });
           place(blob, overPng, hidden);
         }, (err: unknown) => {
           if (livePaint === job) livePaint = null;
@@ -1859,15 +1914,22 @@ const forestPicture = (doc: CourseDoc, view: MapView, layers: MapLayers) => {
     // (and one kept on this device from before, looked for meanwhile: shown as soon as it's read,
     // the painting stopped; the store can be slow to answer while a course opens)
     paint();
-    void keptPainting(kept).then(found => {
-      if (!found || livePaint !== job) return;
+    // (else one kept of another view of the same land that covers this one as finely: another
+    // look's or size's sign of the same hole)
+    void keptPainting(kept).then(async found => {
+      if (livePaint !== job) return;
+      if (found) { job.stop.abort(); return place(found.blob, found.over, new Set(found.hidden)); }
+      const other = await keptCovering(keptRest(), v => covers(v.view, v.res, view, res));
+      if (!other || livePaint !== job) return;
       job.stop.abort();
-      place(found.blob, found.over, new Set(found.hidden));
+      place(other.found.blob, other.found.over, new Set(other.found.hidden), other.view, other.res);
     });
   }
   const same = lastForView.get(viewKey);
-  if (same) return { url: same, view };
-  return lastLive && lastLive.doc === (doc.id ?? "") && lastLive.limit === paintLimit && lastLive.view.rotation === view.rotation ? { url: lastLive.url, view: lastLive.view } : null;
+  if (same) return { url: same.url, view: same.view };
+  // (another view's painting stands in only where it covers most of this one: a patch of it
+  // somewhere on the page looks broken, then jumps away)
+  return lastLive && lastLive.doc === (doc.id ?? "") && lastLive.limit === paintLimit && lastLive.view.rotation === view.rotation && viewCovers(lastLive.view, view) >= 0.8 ? { url: lastLive.url, view: lastLive.view } : null;
 };
 export const resetForestCache = () => {
   forestCache.clear();
@@ -1876,6 +1938,7 @@ export const resetForestCache = () => {
   tellProgress();
   for (const url of liveCache.values()) URL.revokeObjectURL(url);
   liveCache.clear();
+  liveMeta.clear();
   lastForView.clear();
   lastLive = null;
   objectIds = new WeakMap();

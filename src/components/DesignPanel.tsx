@@ -2,7 +2,7 @@
 import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
 import { ApplyToHoles } from "./ApplyToHoles";
 import { BASKET_MARKS, basketMark, bestRotation } from "../lib/mapSvg";
-import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
+import { CARD_DEFAULTS, LOOK_COLORS, SIGN_COLORS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, signOf, switchLook } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
 import { AREA_KINDS, TEE_LEVELS } from "../constants";
@@ -16,7 +16,6 @@ import type { LineSettings, MapStyle, ReliefLook, SignLook, SignSettings, SignSp
 import { Button, ChipPick, chipCls, Field, Fold, HelpLink, OnlyGroup, Section, Segmented, Slider, TextInput, Toggle, WholePanelOnly } from "./ui";
 import { LOOK_LABEL, TREE_LOOKS, kindsOf, regionAt, sharesOf, type TreeLookId } from "../lib/treeMix";
 import { ChangeScope, HolePageLook, OwnHoles, PrintPanel, ScorecardSettings, Sponsors } from "./PrintPanel";
-import { boardSize } from "./printouts";
 import { FontPicker } from "./FontPicker";
 import { ColorInput } from "./ColorSwatches";
 import { SHOW_EVENT } from "./showSetting";
@@ -175,19 +174,26 @@ function TeeSignSettings() {
   const resetting = !!sg && (sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
   const reset = forHole
     ? null
-    : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
+    : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => changeDoc(d => { const x = switchLook(d, "classic"), g = x.style.sign ?? {}; return { style: { ...x.style, sign: g.extras || g.layout || g.saved ? { extras: g.extras, layout: g.layout, saved: g.saved } : undefined }, holes: x.holes }; })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
   // (from a hole: its sign settings to the holes picked)
   const applyTo = (ids: string[]) => changeDoc(d => ({ holes: d.holes.map(h => (ids.includes(h.id) ? { ...h, sign: hole?.sign ? JSON.parse(JSON.stringify(hole.sign)) : undefined } : h)) }));
-  // (a sign on letter or A4 paper is always Classic; the others look as picked on the signs' own sizes)
-  const size = doc.style.signSize ?? "18x12", sheet = isSheet(size), look = doc.style.sign?.look ?? "classic";
+  const size = doc.style.signSize ?? "18x12", look = doc.style.sign?.look ?? "classic";
   // (an extra panel only where the look has room for one: a wide sign, Classic, Trailhead or Field guide)
-  const spots = size !== "18x12" || sheet || look === "openview" ? [] : look === "fieldguide" ? SIGN_SPOTS.filter(o => o.id !== "stats") : SIGN_SPOTS;
-  // (another look starts every sign over, each hole's own layout too; on paper, one other than
-  // Classic takes the signs back to their last size; Undo puts it all back)
+  const spots = size !== "18x12" || !["classic", "trailhead", "fieldguide"].includes(look) ? [] : look === "fieldguide" ? SIGN_SPOTS.filter(o => o.id !== "stats") : SIGN_SPOTS;
+  // (another look starts every sign over, each hole's own layout too, in its own colors while the
+  // course has none of its own; Undo puts it all back)
   const pickLook = (id: SignLook) => {
-    if (id === look && !(sheet && id !== "classic")) return;
-    changeDoc(d => ({ style: { ...d.style, ...(sheet && id !== "classic" ? { signSize: boardSize() } : {}), sign: { ...d.style.sign, look: id === "classic" ? undefined : id, layout: undefined } }, holes: d.holes.map(h => (h.sign?.layout ? { ...h, sign: { ...h.sign, layout: undefined } } : h)) }));
-    toast(`Every tee sign now has the ${SIGN_LOOKS.find(l => l.id === id)?.label ?? id} look.`, "info", true);
+    if (id === look) return;
+    // (colors that were only a look's own, or none picked: the new look's own, or none)
+    const cur = doc.style.card, same = (c?: { header: string; accent: string; paper: string }) => !!c && cur?.header === c.header && cur?.accent === c.accent && cur?.paper === c.paper;
+    const own = (!cur?.header && !cur?.accent && !cur?.paper) || Object.values(LOOK_COLORS).some(same);
+    const { header: _h, accent: _a, paper: _p, ink: _i, ...rest } = cur ?? {};
+    const card = own ? (LOOK_COLORS[id] ? { ...rest, ...LOOK_COLORS[id] } : Object.keys(rest).length ? rest : undefined) : cur;
+    // (each look's layouts kept with it, the course's and each hole's own: back when it's picked again)
+    const back = !!doc.style.sign?.saved?.[id] || doc.holes.some(h => h.sign?.saved?.[id]);
+    changeDoc(d => { const s = switchLook(d, id); return { style: { ...s.style, card }, holes: s.holes }; });
+    const name = SIGN_LOOKS.find(l => l.id === id)?.label ?? id;
+    toast(back ? `Every tee sign now has the ${name} look, laid out as you left it.` : `Every tee sign now has the ${name} look.`, "info", true);
   };
   if (!doc.holes.length) return null;
   return (
@@ -196,23 +202,36 @@ function TeeSignSettings() {
       <div className="text-[12px] text-zinc-400 mb-1.5 px-0.5">Start from</div>
       <div className="grid grid-cols-4 gap-1.5 mb-3" role="radiogroup" aria-label="Tee sign look" data-testid="sign-looks">
         {SIGN_LOOKS.map(l => {
-          const on = look === l.id, off = sheet && l.id !== "classic";
+          const on = look === l.id;
           return (
             <button key={l.id} role="radio" aria-checked={on} data-testid={`sign-look-${l.id}`} onClick={() => pickLook(l.id)}
-              className={`text-left rounded-lg overflow-hidden bg-white/[0.07] ring-1 transition ${on ? "ring-2 ring-orange-400" : "ring-white/10 hover:ring-white/30"} ${off ? "opacity-45 hover:opacity-80" : ""}`}>
+              className={`text-left rounded-lg overflow-hidden bg-white/[0.07] ring-1 transition ${on ? "ring-2 ring-orange-400" : "ring-white/10 hover:ring-white/30"}`}>
               <img src={`${import.meta.env.BASE_URL}signs/${l.id}.jpg`} alt="" loading="lazy" className="block w-full aspect-[2/3] object-cover object-top" draggable={false} />
               <span className="block px-1 py-1 text-[10.5px] leading-tight font-semibold text-zinc-100 text-center">{l.label}</span>
             </button>
           );
         })}
       </div>
+      <Field label="Colors">
+        <div className="flex gap-2" role="radiogroup" aria-label="Tee sign colors" data-testid="sign-colors">
+          {SIGN_COLORS.map(c => {
+            const cur = { ...CARD_DEFAULTS, ...doc.style.card }, on = cur.header === c.header && cur.accent === c.accent && cur.paper === c.paper;
+            return (
+              <button key={c.id} role="radio" aria-checked={on} aria-label={c.label} title={c.label} data-testid={`sign-colors-${c.id}`} onClick={() => setStyle({ card: { ...doc.style.card, header: c.header, accent: c.accent, paper: c.paper, ink: c.ink } })}
+                className={`h-7 touch:h-11 flex-1 rounded-full overflow-hidden flex ring-1 transition ${on ? "ring-2 ring-orange-400" : "ring-white/15 hover:ring-white/40"}`}>
+                <span className="flex-[2]" style={{ background: c.header }} /><span className="flex-1" style={{ background: c.accent }} /><span className="flex-1" style={{ background: c.paper }} />
+              </button>
+            );
+          })}
+        </div>
+      </Field>
       <Field label="Other holes">
         <Segmented label="Other holes on the sign" value={eff.others} onChange={v => patch({ others: v })} options={[{ value: "faded", label: "Faded" }, { value: "hidden", label: "Hidden" }, { value: "shown", label: "Shown" }]} />
       </Field>
       {eff.others === "faded" && <Slider label="How much they show" min={0.05} max={0.9} step={0.05} value={eff.fade} onChange={v => patch({ fade: v }, false)} onDone={() => useCourse.getState().commit()} format={v => `${Math.round(v * 100)}%`} />}
       <TeePadsPick testid="sign-tees" t={{ otherTees: eff.otherTees, teePads: eff.teePads, teeColors: eff.teeColors?.length ? eff.teeColors : undefined, allLengths: eff.allLengths }} fade={eff.teeFade} lengths="Lengths for every tee" onSet={p => patch(forHole ? ownTees(p) : p)} onFade={(v, h) => patch({ teeFade: v }, h)} />
       <div data-testid="sign-parts">
-        {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } })} />)}
+        {(["throwLine", "distances", "rings", "circle", "sponsors"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } })} />)}
       </div>
       {/* (the signs' own lines: as the course map's until one is changed here) */}
       <PrintLines t="sign" lines={eff.lines} own={!!own.lines} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />

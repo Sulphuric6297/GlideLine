@@ -1,7 +1,7 @@
 // Woods, lone trees and water on a photo's pixels (pure: no page needed, so it can run in a
 // worker). With a near-infrared band (NAIP's) leaves, shadows and water are told apart by it;
 // without, by color and texture.
-import { canopyMask, detectTrees, waterRegions, woodsRegions, type DetectImage, type Region } from "./detect";
+import { canopyMask, components, detectTrees, distanceTransform, morph, shapeSize, treesAlong, waterRegions, woodsRegions, type DetectedTree, type DetectImage, type Region } from "./detect";
 import { shadeBeside, shadowDirection, treeHeights } from "./shadows";
 
 /** The most trees found on a photo that come in on their own (outside woods). */
@@ -12,6 +12,17 @@ const LONE_SHADE = 0.15;
 // Without the infrared: a lone crown at least this wide (m, radius), and this dark for the lawn.
 const LONE_RGB_R = 2;
 const LONE_RGB_DARK = 0.65;
+/** The most trees in rows and belts on a photo. */
+const MAX_ROW_TREES = 2500;
+// A row of single crowns: crowns up to ROW_GAP_M apart (m) in a line at least ROW_MIN_M long and
+// ROW_LONG times as long as wide; each crown at least ROW_MIN_R across (m, radius). Its leaves: by
+// the infrared, ROW_LEAF of it sure leaves; by color, darker than ROW_DARK of the lawn.
+const ROW_GAP_M = 3;
+const ROW_MIN_M = 15;
+const ROW_LONG = 4;
+const ROW_MIN_R = 1.2;
+const ROW_LEAF = 0.4;
+const ROW_DARK = 0.8;
 
 export type PhotoFound = {
   w: number;
@@ -45,7 +56,10 @@ export const findNature = (photo: { pixels: DetectImage; nir?: Uint8Array; mpp: 
   const canopy = canopyMask(pixels, o);
   if (!canopy) return { w, h, mask: null, woods: [], water, trees: [], shadow: null };
   const stand = new Uint8Array(w * h);
-  const woods = woodsRegions(canopy, undefined, stand);
+  // (a long narrow stand, a tree belt along a field, is trees in a row)
+  const belts: DetectedTree[] = [];
+  const woods = woodsRegions(canopy, undefined, stand, belts);
+  const rows = rowsOf(canopy, stand);
   const shadow = shadowDirection(pixels, canopy.mask, mpp, nir);
   // The trees in a stand are the woods now; the rest stand on their own
   const inWoods = (x: number, y: number) => stand[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] === 1;
@@ -70,8 +84,41 @@ export const findNature = (photo: { pixels: DetectImage; nir?: Uint8Array; mpp: 
     return leaf ? on / all >= LONE_LEAF : light / all < canopy.lawn * LONE_RGB_DARK;
   };
   const beside = shadow ? shadeBeside(pixels, canopy.mask, shadow, mpp, nir) : null;
-  const found = !leaf && opts.season === "leaf-off" ? [] : detectTrees(pixels, { ...o, maxTrees: Infinity, canopy }).filter(t => !inWoods(t.x, t.y) && leafy(t) && (!beside || beside(t) >= LONE_SHADE)).slice(0, MAX_PHOTO_TREES);
+  const inRow = (x: number, y: number) => rows.mask[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] === 1;
+  const bare = !leaf && opts.season === "leaf-off";
+  const lone = bare ? [] : detectTrees(pixels, { ...o, maxTrees: Infinity, canopy }).filter(t => !inWoods(t.x, t.y) && !inRow(t.x, t.y) && leafy(t) && (!beside || beside(t) >= LONE_SHADE)).slice(0, MAX_PHOTO_TREES);
+  const found = [...(bare ? [] : [...belts, ...rows.trees].slice(0, MAX_ROW_TREES)), ...lone];
   const heights = shadow ? treeHeights(pixels, canopy.mask, found, shadow, mpp, opts, nir) : [];
   const trees = found.map((t, k) => ({ ...t, heightFt: heights[k] }));
   return { w, h, mask: canopy.mask, woods, water, trees, shadow };
+};
+
+/**
+ * Rows of single crowns outside the woods (a line of trees along a road or a field, a hedgerow of
+ * trees): canopy in a long narrow line, its crowns no more than a few meters apart, leafy (by the
+ * infrared, or darker than the lawn), as trees along it. `mask`: 1 on every row.
+ */
+const rowsOf = (canopy: NonNullable<ReturnType<typeof canopyMask>>, stand: Uint8Array) => {
+  const { w, h, mpp, leaf, luma, lawn } = canopy;
+  const n = w * h;
+  const free = new Uint8Array(n);
+  for (let i = 0; i < n; i++) free[i] = canopy.mask[i] && !stand[i] ? 1 : 0;
+  // (crowns a gap apart joined into one line, to tell its length; the trees from the crowns)
+  const r = Math.max(1, Math.round(ROW_GAP_M / 2 / mpp));
+  const joined = morph(morph(free, w, h, r, "grow"), w, h, r, "shrink");
+  const dtJ = distanceTransform(joined, w, h), dt = distanceTransform(free, w, h);
+  const mask = new Uint8Array(n);
+  const trees: DetectedTree[] = [];
+  for (const c of components(joined, w, h, Math.ceil((ROW_MIN_M * 2) / (mpp * mpp)))) {
+    const { width, length } = shapeSize(c, dtJ, mpp);
+    if (length < ROW_MIN_M || length < ROW_LONG * width) continue;
+    const own = c.filter(i => free[i]);
+    if (!own.length) continue;
+    let sure = 0;
+    for (const i of own) sure += leaf ? leaf[i] : luma[i] < lawn * ROW_DARK ? 1 : 0;
+    if (sure / own.length < (leaf ? ROW_LEAF : 0.5)) continue;
+    for (const i of c) mask[i] = 1;
+    trees.push(...treesAlong(own, dt, w, ROW_MIN_R / mpp));
+  }
+  return { mask, trees };
 };

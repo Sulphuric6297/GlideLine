@@ -17,7 +17,7 @@ const n = (v: number) => (Math.round(v * 100) / 100).toString();
 type Box = { x: number; y: number; w: number; h: number };
 
 /** Each tee's length to the hole's basket (the main tee's as the hole's own). */
-const teeLengths = (doc: CourseDoc, holeId: string, st: HoleStats) => {
+export const teeLengths = (doc: CourseDoc, holeId: string, st: HoleStats) => {
   // (every tee's, where the sign keeps them though it leaves some pads out)
   const all = lengthsFrom(doc), hole = doc.holes.find(h => h.id === holeId)!, tees = holeTees(all, holeId);
   const basket = doc.items.find(i => i.id === st.basketId && i.type === "basket") as BasketItem | undefined;
@@ -167,10 +167,8 @@ export const renderTrailhead = (doc: CourseDoc, holeId: string, size: SignSize, 
     // Along the bottom: the climb, the rules, which hole of how many
     const line = [...facts, rules].filter(Boolean).join("   ·   ");
     const fs = 15 * u;
-    const lines = wrap(line, Math.max(16, Math.floor((col.w - (of ? 150 * u : 0)) / (fs * 0.52)))).slice(0, 2);
-    at = parts.length;
-    lines.forEach((l, i) => parts.push(`<text${fitAttr(col.w - (of ? 160 * u : 0))} x="${n(col.x)}" y="${n(col.y + col.h - footH + 34 * u + i * fs * 1.45)}" font-family="${card.body}" font-weight="500" font-size="${n(fs)}" fill="${cream}" fill-opacity="0.88">${esc(l)}</text>`));
-    P.group(parts, at, "notes");
+    // (two lines, set smaller to fit; its edges dragged on the page)
+    if (line) parts.push(P.wrap("notes", P.block("notes", line, { x: col.x, y: col.y + col.h - footH + 34 * u - fs * 0.9, w: col.w - (of ? 160 * u : 0), h: 2 * fs * 1.45 - fs * 0.45 }, { fs, lh: 1.45, attrs: `font-family="${card.body}" font-weight="500" fill="${cream}" fill-opacity="0.88"` }).svg));
     if (of) parts.push(P.wrap("holeOf", `<text${fitAttr(150 * u)} x="${n(col.x + col.w)}" y="${n(col.y + col.h - footH + 34 * u)}" text-anchor="end" font-family="${card.head}" font-weight="600" font-size="${n(12 * u)}" letter-spacing="${n(2.4 * u)}" fill="${card.accent}" fill-opacity="0.75">${esc(of)}</text>`));
   } else {
     // Under the chips: the climb and which hole of how many, then the rules
@@ -178,9 +176,7 @@ export const renderTrailhead = (doc: CourseDoc, holeId: string, size: SignSize, 
     if (facts.length) parts.push(P.wrap("elevation", `<text${fitAttr(col.w * 0.6)} x="${n(col.x)}" y="${n(fy)}" font-family="${card.head}" font-weight="600" font-size="${n(17 * u)}" letter-spacing="${n(1.4 * u)}" fill="${cream}">${esc(facts.join("    "))}</text>`));
     if (of) parts.push(P.wrap("holeOf", `<text${fitAttr(col.w * 0.35)} x="${n(col.x + col.w)}" y="${n(fy)}" text-anchor="end" font-family="${card.head}" font-weight="600" font-size="${n(13 * u)}" letter-spacing="${n(2.6 * u)}" fill="${card.accent}" fill-opacity="0.75">${esc(of)}</text>`));
     const fs = 14.5 * u;
-    at = parts.length;
-    wrap(rules, Math.max(16, Math.floor(col.w / (fs * 0.52)))).slice(0, 2).forEach((l, i) => parts.push(`<text${fitAttr(col.w)} x="${n(col.x)}" y="${n(fy + 26 * u + i * fs * 1.4)}" font-family="${card.body}" font-weight="500" font-size="${n(fs)}" fill="${cream}" fill-opacity="0.85">${esc(l)}</text>`));
-    P.group(parts, at, "notes");
+    if (rules) parts.push(P.wrap("notes", P.block("notes", rules, { x: col.x, y: fy + 26 * u - fs * 0.9, w: col.w, h: 2 * fs * 1.4 - fs * 0.4 }, { fs, lh: 1.4, attrs: `font-family="${card.body}" font-weight="500" fill="${cream}" fill-opacity="0.85"` }).svg));
   }
   if (doc.designer && show("designer")) parts.push(P.wrap("designer", `<text${fitAttr(W * 0.4)} x="${n(W - pad)}" y="${n(H - 10 * u)}" text-anchor="end" font-family="${card.body}" font-weight="600" font-size="${n(9 * u)}" letter-spacing="${n(0.8 * u)}" fill="${cream}" fill-opacity="0.5">${esc(designedBy(P, doc.designer))}</text>`));
   parts.push(signExtras(doc, holeId, st, W, H, P.wrap, cream));
@@ -285,7 +281,8 @@ export const renderFieldGuide = (doc: CourseDoc, holeId: string, size: SignSize,
   const next = map.stats[map.stats.indexOf(st) + 1];
   const fy = H - pad - 12 * u - two;
   parts.push(P.wrap("footRule", `<line x1="${n(pad)}" x2="${n(W - pad)}" y1="${n(fy - 26 * u)}" y2="${n(fy - 26 * u)}" stroke="${ink}" stroke-opacity="0.3" stroke-width="${n(1 * u)}"/>`));
-  if (noteLines.length) parts.push(P.wrap("notes", noteLines.map((l, i) => `<text${fitAttr(W - 2 * pad - 170 * u)} x="${n(pad)}" y="${n(fy + i * lh)}" font-family="${serif}" font-style="italic" font-weight="600" font-size="${n(15 * u)}" fill="${ink}" fill-opacity="0.85">${esc(l)}</text>`).join("")));
+  // (set smaller to fit its box, its edges dragged on the page)
+  if (noteLines.length) parts.push(P.wrap("notes", P.block("notes", rules, { x: pad, y: fy - 15 * u * 0.9, w: W - 2 * pad - 170 * u, h: noteLines.length * lh - (lh - 15 * u) }, { fs: 15 * u, lh: lh / (15 * u), charW: 0.5, attrs: `font-family="${serif}" font-style="italic" font-weight="600" fill="${ink}" fill-opacity="0.85"` }).svg));
   if (show("nextTee") && next?.complete && st.complete) {
     const to = [P.head("nextTee", "Next:").trim(), `${next.label} · ${big(dist(st.line[st.line.length - 1], next.line[0]))}`].filter(Boolean).join(" ");
     parts.push(P.wrap("nextTee", `<text${fitAttr(170 * u)} x="${n(W - pad)}" y="${n(fy)}" text-anchor="end" font-family="${serif}" font-style="italic" font-weight="600" font-size="${n(15 * u)}" fill="${ink}">${esc(to)}</text>`));
@@ -325,7 +322,9 @@ export const renderOpenView = (doc: CourseDoc, holeId: string, size: SignSize, o
   const nfs = 13 * u, nlh = 17 * u;
   const allLines = wrap(rules, Math.max(16, Math.floor((cw - 52 * u) / (nfs * 0.5))));
   const noteLines = allLines.length > 2 ? [allLines[0], `${allLines[1].replace(/[\s.,;:]+$/, "")}…`] : allLines;
-  const ch = 190 * u + (noteLines.length ? 10 * u + (noteLines.length - 1) * nlh : 0);
+  // (the notes' box: as many lines as they take, up to two, or as tall as it's dragged; the card grows with it)
+  const noteH = (noteLines.length * nlh - (nlh - nfs)) * (P.place("notes")?.bh ?? 1);
+  const ch = 190 * u + (noteLines.length ? 10 * u + noteH - nfs : 0);
   const cx = wide ? W - pad - cw : pad, cy = H - pad - ch;
   parts.push(P.wrap("card", `<rect x="${n(cx)}" y="${n(cy)}" width="${n(cw)}" height="${n(ch)}" rx="${n(22 * u)}" fill="#0e1610" fill-opacity="0.84" data-fill="1"/>`));
   const nx = cx + 26 * u;
@@ -346,7 +345,7 @@ export const renderOpenView = (doc: CourseDoc, holeId: string, size: SignSize, o
     });
   }
   P.group(parts, at, "lengths");
-  if (noteLines.length) parts.push(P.wrap("notes", noteLines.map((l, i) => `<text${fitAttr(cw - 52 * u)} x="${n(nx)}" y="${n(cy + 190 * u - 6 * u + i * nlh)}" font-family="${card.body}" font-weight="500" font-size="${n(nfs)}" fill="${cream}" fill-opacity="0.85">${esc(l)}</text>`).join("")));
+  if (noteLines.length) parts.push(P.wrap("notes", P.block("notes", rules, { x: nx, y: cy + 184 * u - nfs * 0.9, w: cw - 52 * u, h: noteLines.length * nlh - (nlh - nfs) }, { fs: nfs, lh: nlh / nfs, charW: 0.5, attrs: `font-family="${card.body}" font-weight="500" fill="${cream}" fill-opacity="0.85"` }).svg));
   // The way to the next tee, over the map
   const next = map.stats[map.stats.indexOf(st) + 1];
   if (show("nextTee") && next?.complete && st.complete) {

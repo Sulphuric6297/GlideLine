@@ -9,9 +9,9 @@ import { holePageOf } from "../lib/holePage";
 import { playedHoles } from "../lib/holeStats";
 import { requiredCredit, taglineFits } from "../lib/mapSvg";
 import { followName, keepsItsSize, keepsItsTurn, sizedPlace, type Extra, type Place } from "../lib/pieces";
-import { autoRules, hiddenAtFirst, isSheet, scorecardPlace, signOf, STAT_WORDS, type SignSize } from "../lib/teeSign";
+import { autoRules, hiddenAtFirst, scorecardPlace, SHARED_PIECES, signOf, STAT_WORDS } from "../lib/teeSign";
 import { changeDoc, getDoc, updateHole, useEditor } from "../state/course";
-import type { CourseDoc, PrintExtra, SignPart } from "../types";
+import type { CourseDoc, PrintExtra, SignPart, TextAlign, TextVAlign } from "../types";
 import { duplicateDesignSel, elementOf, elementLabel, isShown, moveDesignEl, patchImage, patchLabel, patchPage, patchText, removeDesignSel, setShown, sizeDesignEl } from "./PageEditor";
 
 export type TargetKey = "map" | "sign" | "page" | "card";
@@ -31,11 +31,18 @@ export type Picked = {
   /** Its size: times its own, or (`pt`) the letters' size. */
   scale?: number;
   pt?: number;
+  /** A sign's hole picture: how far the map is zoomed in its frame (− and + zoom it, a drag slides it). */
+  zoom?: number;
   font?: string;
   color?: string;
   fill?: string;
   bold?: boolean;
-  align?: "start" | "middle" | "end";
+  align?: TextAlign;
+  /** Where its lines sit in its box. */
+  valign?: TextVAlign;
+  /** Its words are in a box of their own (lined up in it, justified, or at its top, middle or
+   * bottom; − and + size only its letters). */
+  inBox?: boolean;
   text?: string;
   url?: string;
   opacity?: number;
@@ -45,7 +52,7 @@ export type Picked = {
   /** The holes something added is on (unset: every hole). */
   holes?: string[];
   /** It can have a font, lettering color, panel color (each settable even when unset)... */
-  has: { font: boolean; color: boolean; fill: boolean; bold: boolean; italic: boolean; align: boolean; text: boolean; url: boolean; opacity: boolean; size: boolean; turn: boolean; holes: boolean };
+  has: { font: boolean; color: boolean; fill: boolean; bold: boolean; italic: boolean; align: boolean; text: boolean; url: boolean; opacity: boolean; size: boolean; turn: boolean; holes: boolean; box?: boolean };
   /** Delete takes it away (what was added) rather than hiding it. */
   removable: boolean;
   /** Whether it can be hidden (false: the map's credits while they hold only what the map's sources ask for). */
@@ -64,7 +71,7 @@ export type Picked = {
  * it can't be hidden (no eye); `typable`: its words can be typed (on the page, even while there
  * are none to show). */
 export type Layer = { id: string; label: string; shown: boolean; changed: boolean; added: boolean; note?: string; hole?: string; fixed?: boolean; typable?: boolean };
-export type Patch = Partial<Pick<Picked, "font" | "color" | "fill" | "bold" | "italic" | "align" | "text" | "url" | "opacity" | "rot" | "holes">>;
+export type Patch = Partial<Pick<Picked, "font" | "color" | "fill" | "bold" | "italic" | "align" | "valign" | "text" | "url" | "opacity" | "rot" | "holes">>;
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const none = { font: false, color: false, fill: false, bold: false, italic: false, align: false, text: false, url: false, opacity: true, size: true, turn: true, holes: false };
@@ -78,11 +85,9 @@ export const shownHole = (doc: CourseDoc) => {
   return [designHole, activeHoleId].find(id => id && doc.holes.some(h => h.id === id)) ?? doc.holes[0]?.id ?? null;
 };
 const thisHoleOnly = () => useEditor.getState().signScope === "hole";
-
-/** The last tee sign size that isn't a sheet of paper (a look other than Classic goes back to it). */
-let lastBoard: SignSize = "18x12";
-export const rememberBoard = (s: SignSize) => { if (!isSheet(s)) lastBoard = s; };
-export const boardSize = () => lastBoard;
+/** Changes to a piece go to the shown hole alone (on a sign, never the course's name and the
+ * hole's number: they're laid out the same on every hole's sign). */
+const holeOnlyFor = (t: TargetKey, id: string) => thisHoleOnly() && !(t === "sign" && SHARED_PIECES.has(id));
 
 /** A piece's words to type on the page, asked for by Layers (the editor opens its box). */
 let askedTyping: string | null = null;
@@ -107,7 +112,7 @@ export const PIECES: { id: string; label: string; part?: SignPart }[] = [
   { id: "footRule", label: "Divider over the notes" }, { id: "footer", label: "Footer panel" }, { id: "legend", label: "Legend", part: "legend" },
   { id: "holeOf", label: "Hole N of M", part: "holeOf" }, { id: "designer", label: "Designer", part: "designer" },
   { id: "logo", label: "Logo or name" }, { id: "fields", label: "Date, par and course lines" }, { id: "location", label: "Where the course is" },
-  { id: "table", label: "Score table" }, { id: "cutLine", label: "Cut line" }
+  { id: "table", label: "Score table" }, { id: "cutLine", label: "Cut line" }, { id: "sponsors", label: "Sponsors", part: "sponsors" }
 ];
 const byId = new Map(PIECES.map(p => [p.id, p]));
 const LOOK_PIECES: Record<string, string[]> = {
@@ -116,14 +121,17 @@ const LOOK_PIECES: Record<string, string[]> = {
   trailhead: ["map", "north", "scale", "nextTee", "number", "courseName", "tagline", "par", "holeName", "lengths", "spot", "elevation", "notes", "holeOf", "designer"],
   fieldguide: ["courseName", "rule", "tagline", "numberTag", "number", "par", "holeName", "map", "north", "scale", "lengths", "spot", "elevation", "footRule", "notes", "nextTee"],
   openview: ["map", "courseName", "tagline", "north", "card", "number", "par", "holeName", "lengths", "notes", "nextTee"],
+  column: ["band", "map", "north", "scale", "nextTee", "courseName", "tagline", "number", "length", "par", "elevation", "lengths", "notes", "holeOf", "sponsors", "designer"],
+  medallion: ["band", "map", "north", "scale", "nextTee", "logo", "number", "par", "length", "elevation", "lengths", "notes", "sponsors", "designer"],
+  banner: ["band", "courseName", "tagline", "map", "north", "scale", "nextTee", "number", "par", "lengths", "notes", "sponsors", "holeOf"],
   page: ["map", "band", "number", "courseName", "tagline", "holeTitle", "holeName", "par", "length", "lengths", "facts", "north", "scale", "nextTee", "footer", "elevation", "notes", "legend", "holeOf"],
   card: ["logo", "tagline", "fields", "location", "table", "cutLine"]
 };
-/** Which look's pieces the printout has (a sign on letter or A4 paper: always Classic). */
+/** Which look's pieces the printout has (Classic: wide on an 18 × 12 sign, else tall). */
 const lookKey = (doc: CourseDoc, t: TargetKey) => {
   if (t === "page" || t === "card") return t;
   const look = doc.style.sign?.look ?? "classic", size = doc.style.signSize ?? "18x12";
-  return look !== "classic" && !isSheet(size) ? look : size === "18x12" ? "classic-wide" : "classic-tall";
+  return look !== "classic" ? look : size === "18x12" ? "classic-wide" : "classic-tall";
 };
 const lookPieces = (doc: CourseDoc, t: TargetKey) => LOOK_PIECES[lookKey(doc, t)];
 
@@ -163,6 +171,8 @@ const wordsIn = (doc: CourseDoc, t: TargetKey, id: string): Word[] => {
     if (id === "lengths") return [word("plays", "PLAYS LIKE", "Plays like")];
     if (id === "designer") return [head("DESIGNED BY")];
   }
+  if (k === "column" && id === "sponsors") return [head("HOLE SPONSORS")];
+  if (k === "banner" && id === "notes") return [head("Hole rules")];
   if (k === "fieldguide") {
     if (id === "numberTag") return [head("No.")];
     if (id === "nextTee") return [head("Next:")];
@@ -190,7 +200,7 @@ const setPlace = (t: TargetKey, id: string, patch: Partial<Place> | null, histor
   const own = (lay: Record<string, Place> | undefined) => followName(k => lay?.[k], t === "card" ? "logo" : "courseName")(id);
   if (t === "card") return changeDoc(d => ({ style: { ...d.style, scorecard: { ...d.style.scorecard, layout: next(d.style.scorecard?.layout, own(d.style.scorecard?.layout)) } } }), history);
   const key = t === "page" ? "page" : "sign";
-  if (thisHoleOnly() && h) {
+  if (holeOnlyFor(t, id) && h) {
     return changeDoc(d => ({ holes: d.holes.map(x => (x.id === h ? { ...x, [key]: { ...x[key], layout: next(x[key]?.layout, placeOf(d, t, id)) } } : x)) }), history);
   }
   const sk = t === "page" ? "holePage" : "sign";
@@ -206,7 +216,7 @@ const setPieceShown = (t: TargetKey, id: string, v: boolean) => {
   if (t !== "sign") return setPlace(t, id, { hidden: v ? (t === "page" ? false : undefined) : true });
   const part = byId.get(id)?.part, doc = getDoc(), h = shownHole(doc);
   if (part && (!v || (h && !signOf(doc, h).show(part)))) {
-    if (thisHoleOnly() && h) changeDoc(d => ({ holes: d.holes.map(x => (x.id === h ? { ...x, sign: { ...x.sign, show: { ...x.sign?.show, [part]: v } } } : x)) }));
+    if (holeOnlyFor(t, id) && h) changeDoc(d => ({ holes: d.holes.map(x => (x.id === h ? { ...x, sign: { ...x.sign, show: { ...x.sign?.show, [part]: v } } } : x)) }));
     else changeDoc(d => ({ style: { ...d.style, sign: { ...d.style.sign, show: { ...d.style.sign?.show, [part]: v } } } }));
     if (v && placeOf(getDoc(), t, id)?.hidden) setPlace(t, id, { hidden: undefined });
     return;
@@ -298,8 +308,8 @@ export const pickedOf = (doc: CourseDoc, t: TargetKey, id: string): Picked | nul
     const heads = ex.kind === "sponsors";
     return {
       label: extraLabel(doc, ex), kind: ex.kind === "sponsors" ? "sponsor" : ex.kind, pt: textual(ex) ? ex.size ?? (ex.kind === "qr" ? 12 : 24) : undefined,
-      font: ex.font, color: ex.color, fill: ex.fill, bold: ex.bold, italic: ex.italic, align: ex.align, text: heads ? ex.text ?? sponsorsHead(doc, t) : ex.text, url: ex.url, opacity: ex.opacity, rot: ex.rot, holes: ex.holes,
-      has: { font: textual(ex), color: textual(ex), fill: ex.kind === "text", bold: ex.kind === "text", italic: ex.kind === "text", align: ex.kind === "text", text: ex.kind === "text" || ex.kind === "qr" || heads, url: ex.kind === "qr", opacity: true, size: true, turn: true, holes: (t === "sign" || t === "page") && ex.kind !== "sponsor" },
+      font: ex.font, color: ex.color, fill: ex.fill, bold: ex.bold, italic: ex.italic, align: ex.align, valign: ex.valign, inBox: ex.kind === "text" && (!!ex.wrap || ex.bh !== undefined), text: heads ? ex.text ?? sponsorsHead(doc, t) : ex.text, url: ex.url, opacity: ex.opacity, rot: ex.rot, holes: ex.holes,
+      has: { font: textual(ex), color: textual(ex), fill: ex.kind === "text", bold: ex.kind === "text", italic: ex.kind === "text", align: ex.kind === "text", text: ex.kind === "text" || ex.kind === "qr" || heads, url: ex.kind === "qr", opacity: true, size: true, turn: true, holes: (t === "sign" || t === "page") && ex.kind !== "sponsor", box: ex.kind === "text" },
       removable: true, duplicable: true, changed: !!ex.fill || !!ex.rot || ex.opacity !== undefined,
       inherit: t === "map" ? LABELS_FONT : "Headings font", lines: ex.kind === "text",
       placeholder: heads ? "A heading (or none)" : ex.kind === "qr" ? "Words under it (or none)" : "Type here"
@@ -335,8 +345,8 @@ export const pickedOf = (doc: CourseDoc, t: TargetKey, id: string): Picked | nul
   // (the hole's picture and the extra panel hold the map's own labels: their lettering isn't the piece's)
   const lettered = id !== "map" && id !== "spot", turn = !keepsItsTurn(id);
   return {
-    label: byId.get(id)!.label, kind: "piece", scale: p?.scale ?? 1, font: p?.font, color: p?.color, fill: p?.fill, bold: p?.bold, italic: p?.italic, opacity: p?.opacity, rot: turn ? p?.rot : undefined, text: words,
-    has: { ...none, size: !keepsItsSize(id), font: lettered, color: lettered, fill: true, bold: lettered, italic: lettered, text: words !== undefined, turn }, removable: false, duplicable: false, changed: placeChanged(p),
+    label: byId.get(id)!.label, kind: "piece", scale: p?.scale ?? 1, font: p?.font, color: p?.color, fill: p?.fill, bold: p?.bold, italic: p?.italic, opacity: p?.opacity, rot: turn ? p?.rot : undefined, text: words, align: p?.align, valign: p?.valign, inBox: id === "notes", zoom: t === "sign" && id === "map" ? p?.zoom ?? 1 : undefined,
+    has: { ...none, size: !keepsItsSize(id), font: lettered, color: lettered, fill: true, bold: lettered, italic: lettered, align: id === "notes", text: words !== undefined, turn, box: id === "notes" }, removable: false, duplicable: false, changed: placeChanged(p),
     inherit: "The look's own", lines: id === "notes", placeholder: PLACEHOLDER[id]
   };
 };
@@ -385,7 +395,7 @@ export const patchPicked = (t: TargetKey, id: string, p: Patch, history = true) 
   }
   if (t === "map") {
     const e = elementOf(doc, id);
-    if (e?.kind === "text") return patchText(e.text.id, { ...(p.font !== undefined || "font" in p ? { font: p.font } : {}), ...(p.color ? { color: p.color } : {}), ...("fill" in p ? { bg: p.fill, bgOpacity: p.fill ? e.text.bgOpacity ?? 0.85 : undefined } : {}), ...("bold" in p ? { bold: p.bold || undefined } : {}), ...("italic" in p ? { italic: p.italic || undefined } : {}), ...("align" in p ? { align: p.align === "start" ? undefined : p.align } : {}), ...(p.text !== undefined ? { text: p.text } : {}), ...("rot" in p ? { rot: p.rot || undefined } : {}), ...("opacity" in p ? { opacity: p.opacity } : {}) }, history);
+    if (e?.kind === "text") return patchText(e.text.id, { ...(p.font !== undefined || "font" in p ? { font: p.font } : {}), ...(p.color ? { color: p.color } : {}), ...("fill" in p ? { bg: p.fill, bgOpacity: p.fill ? e.text.bgOpacity ?? 0.85 : undefined } : {}), ...("bold" in p ? { bold: p.bold || undefined } : {}), ...("italic" in p ? { italic: p.italic || undefined } : {}), ...("align" in p ? { align: p.align === "start" || p.align === "justify" ? undefined : p.align } : {}), ...(p.text !== undefined ? { text: p.text } : {}), ...("rot" in p ? { rot: p.rot || undefined } : {}), ...("opacity" in p ? { opacity: p.opacity } : {}) }, history);
     if (e?.kind === "image") return patchImage(e.image.id, { ...("opacity" in p ? { opacity: p.opacity } : {}), ...("rot" in p ? { rot: p.rot || undefined } : {}) }, history);
     if (e?.kind === "built" && p.text !== undefined) {
       const v = p.text;
@@ -411,7 +421,7 @@ export const patchPicked = (t: TargetKey, id: string, p: Patch, history = true) 
     return;
   }
   if (p.text !== undefined && wordsOf(doc, t, id) !== undefined) return setWords(id, p.text, history);
-  setPlace(t, id, { ...("font" in p ? { font: p.font } : {}), ...("color" in p ? { color: p.color } : {}), ...("fill" in p ? { fill: p.fill } : {}), ...("bold" in p ? { bold: p.bold } : {}), ...("italic" in p ? { italic: p.italic || undefined } : {}), ...("rot" in p ? { rot: p.rot || undefined } : {}), ...("opacity" in p ? { opacity: p.opacity } : {}) }, history);
+  setPlace(t, id, { ...("font" in p ? { font: p.font } : {}), ...("color" in p ? { color: p.color } : {}), ...("fill" in p ? { fill: p.fill } : {}), ...("bold" in p ? { bold: p.bold } : {}), ...("italic" in p ? { italic: p.italic || undefined } : {}), ...("align" in p ? { align: p.align } : {}), ...("valign" in p ? { valign: p.valign } : {}), ...("rot" in p ? { rot: p.rot || undefined } : {}), ...("opacity" in p ? { opacity: p.opacity } : {}) }, history);
 };
 
 /** A picked thing's own settings, in the toolbar's ⋯: the hole guide's columns (switches), a
@@ -450,6 +460,7 @@ export const noteOf = (doc: CourseDoc, t: TargetKey, id: string) => {
   const ex = extraOf(doc, t, id), h = shownHole(doc);
   if (!(t === "sign" || t === "page") || !thisHoleOnly() || !h) return null;
   if (ex && ex.kind !== "sponsor" && !ex.holes?.length) return "On every hole";
+  if (!ex && t === "sign" && SHARED_PIECES.has(id)) return "On every hole";
   return ex ? null : `Hole ${holeLabel(doc, h)} only`;
 };
 
@@ -462,15 +473,33 @@ export const movePicked = (t: TargetKey, id: string, dx: number, dy: number, box
   setPlace(t, id, { dx: r4((p?.dx ?? 0) + dx / W), dy: r4((p?.dy ?? 0) + dy / H) });
 };
 
-/** Sized `f` times about the page point `a` (which stays put); `box`: where it was. */
-/** The size buttons on a QR code: its words only (its corners size the code and words together). */
+/** The size buttons on a QR code or a box of words: its letters only (its corners size it all). */
 export const sizeWordsPicked = (t: TargetKey, id: string, f: number) => {
-  const ex = extraOf(getDoc(), t, id);
-  if (!ex || ex.kind !== "qr") return false;
-  patchExtra(t, ex.id, { size: Math.round(Math.max(4, Math.min(400, (ex.size ?? 12) * f)) * 10) / 10 });
+  const doc = getDoc(), ex = extraOf(doc, t, id);
+  if (!ex && t !== "map" && id === "notes") {
+    setPlace(t, id, { fs: r4(Math.max(0.2, Math.min(5, (placeOf(doc, t, id)?.fs ?? 1) * f))) });
+    return true;
+  }
+  if (!ex || !(ex.kind === "qr" || (ex.kind === "text" && (ex.wrap || ex.bh !== undefined)))) return false;
+  patchExtra(t, ex.id, { size: Math.round(Math.max(4, Math.min(400, (ex.size ?? (ex.kind === "qr" ? 12 : 24)) * f)) * 10) / 10 });
   return true;
 };
 
+/** A sign's hole picture zoomed `f` times in its frame (the frame as it is). */
+export const zoomPicked = (t: TargetKey, id: string, f: number) => {
+  if (t !== "sign" || id !== "map") return false;
+  const z = placeOf(getDoc(), t, id)?.zoom ?? 1;
+  setPlace(t, id, { zoom: r4(Math.max(0.3, Math.min(10, z * f))) });
+  return true;
+};
+/** A sign's hole picture slid in its frame by (dx, dy), in its frame's own units (`w` × `h`,
+ * zoomed `zoom` times): the map moves with the pointer. */
+export const panPicked = (t: TargetKey, id: string, dx: number, dy: number, w: number, h: number, zoom: number) => {
+  const p = placeOf(getDoc(), t, id)?.pan ?? { x: 0, y: 0 };
+  setPlace(t, id, { pan: { x: r4(p.x - dx / (w * zoom)), y: r4(p.y - dy / (h * zoom)) } });
+};
+
+/** Sized `f` times about the page point `a` (which stays put); `box`: where it was. */
 export const sizePicked = (t: TargetKey, id: string, f: number, a: { x: number; y: number }, box: Box, W: number, H: number) => {
   const doc = getDoc(), ex = extraOf(doc, t, id);
   if (pickedOf(doc, t, id)?.has.size === false) return;
@@ -479,10 +508,42 @@ export const sizePicked = (t: TargetKey, id: string, f: number, a: { x: number; 
     // (its own corner keeps its place in the drawn box, which grows from `to`)
     const ox = ex.x * W - box.x, oy = ex.y * H - box.y;
     const size = textual(ex) ? Math.round(Math.max(4, Math.min(400, (ex.size ?? 24) * f)) * 10) / 10 : ex.size;
-    return patchExtra(t, ex.id, { x: r4((to.x + ox * f) / W), y: r4((to.y + oy * f) / H), w: r4(Math.max(0.01, Math.min(2, ex.w * f))), size });
+    return patchExtra(t, ex.id, { x: r4((to.x + ox * f) / W), y: r4((to.y + oy * f) / H), w: r4(Math.max(0.01, Math.min(2, ex.w * f))), size, bh: ex.bh !== undefined ? r4(ex.bh * f) : undefined });
   }
   if (t === "map") return sizeDesignEl(id, f, { x: to.x / W, y: to.y / H });
   setPlace(t, id, sizedPlace(placeOf(doc, t, id), f, a, W, H));
+};
+
+/** A block of words' box where a side's drag starts: text added (its place and size, shares of the
+ * page) or a look's piece (its place, and its box, `frame`, as drawn before the piece's own size). */
+export type BoxStart = { kind: "extra"; x: number; y: number; w: number; h: number } | { kind: "piece"; bw: number; bh: number; dx: number; dy: number; k: number; cw: number; ch: number };
+export const boxStartOf = (t: TargetKey, id: string, frame: { w: number; h: number }, W: number, H: number): BoxStart => {
+  const doc = getDoc(), ex = extraOf(doc, t, id);
+  // (text with no box yet: as wide as its words are drawn, when they start at its corner)
+  if (ex) return { kind: "extra", x: ex.x, y: ex.y, w: ex.wrap || (ex.align && ex.align !== "start") ? ex.w : Math.max(ex.w, frame.w / W), h: ex.bh ?? frame.h / H };
+  const p = placeOf(doc, t, id);
+  return { kind: "piece", bw: p?.bw ?? 1, bh: p?.bh ?? 1, dx: p?.dx ?? 0, dy: p?.dy ?? 0, k: p?.scale ?? 1, cw: Math.max(1, frame.w), ch: Math.max(1, frame.h) };
+};
+/** A block of words' box with one side dragged `d` page units (right or down: more), the other
+ * side staying put; its words wrap to it and get smaller to fit (lib: textBlock). */
+export const boxPicked = (t: TargetKey, id: string, s: BoxStart, side: "l" | "r" | "t" | "b", d: number, W: number, H: number, history = true) => {
+  const least = 14, across = side === "l" || side === "r", grow = side === "r" || side === "b" ? d : -d;
+  if (s.kind === "extra") {
+    const ex = extraOf(getDoc(), t, id);
+    if (!ex) return;
+    if (across) {
+      const w = Math.max(least / W, s.w + grow / W);
+      return patchExtra(t, ex.id, { wrap: true, w: r4(w), ...(side === "l" ? { x: r4(s.x + s.w - w) } : {}) }, history);
+    }
+    const h = Math.max(least / H, s.h + grow / H);
+    return patchExtra(t, ex.id, { bh: r4(h), ...(side === "t" ? { y: r4(s.y + s.h - h) } : {}) }, history);
+  }
+  if (across) {
+    const cw = Math.max(least / s.k, s.cw + grow / s.k);
+    return setPlace(t, id, { bw: r4(s.bw * (cw / s.cw)), ...(side === "l" ? { dx: r4(s.dx + ((s.cw - cw) * s.k) / W) } : {}) }, history);
+  }
+  const ch = Math.max(least / s.k, s.ch + grow / s.k);
+  setPlace(t, id, { bh: r4(s.bh * (ch / s.ch)), ...(side === "t" ? { dy: r4(s.dy + ((s.ch - ch) * s.k) / H) } : {}) }, history);
 };
 
 /** Hidden (the look's own pieces; Layers brings them back) or taken away (what was added). */
@@ -547,7 +608,7 @@ export const resetPicked = (t: TargetKey, id: string) => {
     return;
   }
   const keep = placeOf(getDoc(), t, id)?.hidden;
-  setPlace(t, id, keep === undefined ? null : { dx: undefined, dy: undefined, scale: undefined, font: undefined, color: undefined, fill: undefined, bold: undefined, italic: undefined, rot: undefined, opacity: undefined, text: undefined });
+  setPlace(t, id, keep === undefined ? null : { dx: undefined, dy: undefined, scale: undefined, font: undefined, color: undefined, fill: undefined, bold: undefined, italic: undefined, rot: undefined, opacity: undefined, text: undefined, bw: undefined, bh: undefined, fs: undefined, align: undefined, valign: undefined, zoom: undefined, pan: undefined });
 };
 
 /** Everything on a printout's page, for Layers (the look's own first, then what was added); each

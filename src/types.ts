@@ -587,7 +587,7 @@ export type BasketMark = "basket" | "badge" | "flag" | "target" | "number";
 export type PaperSize = "letter" | "tabloid" | "18x24" | "24x36" | "36x48" | "a4" | "a3";
 
 /** The parts of a tee sign that can be shown or left out. */
-export type SignPart = "courseName" | "number" | "par" | "lengths" | "elevation" | "notes" | "courseMap" | "nextTee" | "north" | "scale" | "throwLine" | "circle" | "distances" | "holeOf" | "designer" | "legend";
+export type SignPart = "courseName" | "number" | "par" | "lengths" | "elevation" | "notes" | "courseMap" | "nextTee" | "north" | "scale" | "throwLine" | "circle" | "distances" | "holeOf" | "designer" | "legend" | "rings" | "sponsors";
 /** How tee signs look (the course's, and a hole's own over them). */
 /** A piece of a printout moved, sized or restyled by hand (lib/pieces): shifted by shares of the
  * page, sized times its own (about the page's corner), its lettering's font and color, its panel's
@@ -609,7 +609,22 @@ export interface PiecePlace {
   rot?: number;
   opacity?: number;
   italic?: boolean;
+  /** A block of words (the hole's notes): its box as wide and as tall as its look has it, times these. */
+  bw?: number;
+  bh?: number;
+  /** A block of words: its letters times the look's own size, its lines' alignment (unset: the
+   * look's own), and where its lines sit in its box. */
+  fs?: number;
+  align?: TextAlign;
+  valign?: TextVAlign;
+  /** A sign's hole picture: the map zoomed in its frame (times the hole fitted to it), and slid in
+   * it (shares of the frame, across and down the picture as it's turned, tee at the bottom). */
+  zoom?: number;
+  pan?: { x: number; y: number };
 }
+/** How lines line up across (justified: in a box, each full line from side to side) and down a box. */
+export type TextAlign = "start" | "middle" | "end" | "justify";
+export type TextVAlign = "top" | "middle" | "bottom";
 /** Something put on a tee sign or hole page: text (its {hole}, {par}, {length}, {course} and
  * {name} filled in for each hole), a picture, the hole's sponsors, or a QR code. Where it was put,
  * as shares of the page (top-left corner, width); on every hole, or the holes listed. */
@@ -630,12 +645,18 @@ export interface PrintExtra {
   text?: string;
   /** Letter size, points. */
   size?: number;
+  /** Text: its words wrapped to its width (`w`), and its box this tall (a share of the page; unset:
+   * as tall as its words), the words set smaller until they fit. */
+  wrap?: boolean;
+  bh?: number;
   color?: string;
   bold?: boolean;
   italic?: boolean;
   /** Turned about its middle, degrees clockwise. */
   rot?: number;
-  align?: "start" | "middle" | "end";
+  align?: TextAlign;
+  /** Where its lines sit in its box (one with a height of its own). */
+  valign?: TextVAlign;
   font?: string;
   /** A picture (a data URL) and its height to width. */
   src?: string;
@@ -703,10 +724,12 @@ export interface SignSettings {
   look?: SignLook;
   /** The sign's pieces moved, sized or restyled by hand (by piece; a hole's own over the course's). */
   layout?: Record<string, PiecePlace>;
+  /** The layouts made in the other looks, kept for when that look is picked again. */
+  saved?: Partial<Record<SignLook, Record<string, PiecePlace>>>;
   /** Text, pictures, sponsors and QR codes put on the signs. */
   extras?: PrintExtra[];
 }
-export type SignLook = "classic" | "trailhead" | "fieldguide" | "openview";
+export type SignLook = "classic" | "trailhead" | "fieldguide" | "openview" | "column" | "medallion" | "banner";
 /** A wide sign's spot under the notes: the course in miniature, the green up close, the hole's
  * numbers, or nothing. */
 export type SignSpot = "courseMap" | "green" | "stats" | "none";
@@ -942,7 +965,7 @@ export interface MapStyle {
    * editor's own display: the ground painted (unset) or the photo, contour lines, hill shading. */
   publicView?: { ground?: "painted" | "photo"; contours?: boolean; shading?: boolean };
   /** The tee signs' and hole pages' size: the one designed (Map) and printed (Export). */
-  signSize?: "18x12" | "12x18" | "18x24" | "letter" | "a4";
+  signSize?: "18x12" | "12x18" | "18x24" | "letter" | "a4" | "a3";
   holePageSize?: "letter" | "a4" | "card" | "square";
   holePage?: HolePageSettings;
   /** The course's hole sponsors (each placed on tee signs, hole pages, the scorecard or the map). */

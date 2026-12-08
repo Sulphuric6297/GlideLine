@@ -4,7 +4,7 @@
 // lays out each hole as it always has and the changes ride on top of it.
 import { fitAttr } from "./fitText";
 import qrcode from "qrcode-generator";
-import type { PiecePlace, PrintExtra, Sponsor } from "../types";
+import type { PiecePlace, PrintExtra, Sponsor, TextAlign, TextVAlign } from "../types";
 import { titleStack } from "./mapSvg";
 
 const n = (v: number) => (Math.round(v * 100) / 100).toString();
@@ -89,7 +89,105 @@ export const piecer = (place: (id: string) => Place | undefined, W: number, H: n
   const word = (id: string, key: string, own: string) => place(id)?.words?.[key] ?? own;
   /** Whether a piece is hidden on this page. */
   const hidden = (id: string) => !!place(id)?.hidden;
-  return { wrap, group, page, sizeOf, head, word, hidden };
+  /** A piece's words in their box (`base`: as its look has it), sized by hand (lib: textBlock). */
+  const block = (id: string, text: string, base: Box, o: BlockStyle) => {
+    const p = place(id);
+    return textBlock(text, { ...base, w: base.w * (p?.bw ?? 1), h: base.h * (p?.bh ?? 1) }, { ...o, fs: o.fs * (p?.fs ?? 1), anchor: p?.align ?? o.anchor, valign: p?.valign ?? o.valign, as: { font: p?.font, bold: p?.bold, italic: p?.italic || undefined } });
+  };
+  return { wrap, group, page, sizeOf, head, word, hidden, block, place };
+};
+
+type Box = { x: number; y: number; w: number; h: number };
+/** How a block of words is set: its letter size and line height (times the size), how small it may
+ * get to fit (times the size), how its lines line up across and down its box, the rest of each
+ * line's attributes (font, weight, fill), how wide a letter is about (times the size) where it
+ * can't be measured, and (`as`) the font, weight and slant it's really drawn in where the page's
+ * restyling sets them over `attrs`. */
+export type BlockStyle = { fs: number; lh?: number; least?: number; anchor?: TextAlign; valign?: TextVAlign; attrs: string; charW?: number; as?: { font?: string; bold?: boolean; italic?: boolean } };
+
+/** Words wrapped to `chars` letters a line (their own line breaks kept). */
+export const wrapLines = (text: string, chars: number) => wrapBy(text, chars, w => w.length, 1).map(l => l.text);
+
+type Line = { text: string; words: string[]; end: boolean };
+/** Words wrapped to lines no wider than `most` (`width` of a word, `space` between two), their own
+ * line breaks kept; `end`: a paragraph's last line. */
+const wrapBy = (text: string, most: number, width: (w: string) => number, space: number): Line[] => {
+  const out: Line[] = [];
+  for (const par of text.split("\n")) {
+    let cur: string[] = [], at = 0;
+    for (const w of par.split(/\s+/).filter(Boolean)) {
+      const ww = width(w);
+      if (cur.length && at + space + ww > most) { out.push({ text: cur.join(" "), words: cur, end: false }); cur = [w]; at = ww; }
+      else { at += (cur.length ? space : 0) + ww; cur.push(w); }
+    }
+    out.push({ text: cur.join(" "), words: cur, end: true });
+  }
+  return out.filter((l, i, all) => l.text || (i > 0 && i < all.length - 1));
+};
+
+let pen: CanvasRenderingContext2D | null | undefined;
+/** How wide a word is drawn in a block's font, at size 100 (null where it can't be measured: no
+ * page, or its font not in yet; the page is drawn again once it is). */
+const measurer = (attrs: string, as: BlockStyle["as"]) => {
+  if (typeof document === "undefined") return null;
+  const family = as?.font ? pieceFont(as.font) : /font-family="([^"]*)"/.exec(attrs)?.[1];
+  if (!family) return null;
+  const weight = as?.bold !== undefined ? (as.bold ? "700" : "400") : /font-weight="([^"]*)"/.exec(attrs)?.[1] ?? "400";
+  const italic = as?.italic ?? /font-style="italic"/.test(attrs);
+  const spec = `${italic ? "italic " : ""}${weight} 100px ${family}`;
+  try {
+    if (document.fonts && !document.fonts.check(spec)) return null;
+    pen ??= document.createElement("canvas").getContext("2d");
+  } catch { return null; }
+  if (!pen) return null;
+  const p = pen, known = new Map<string, number>();
+  return (w: string) => {
+    let v = known.get(w);
+    if (v === undefined) { p.font = spec; v = p.measureText(w).width; known.set(w, v); }
+    return v;
+  };
+};
+
+/** A block of words in a box: wrapped to its width (measured in its font where it can be), set
+ * smaller (down to `least` of its size) until it fits the box's height, then cut with "…"; its
+ * lines left, centered, right or justified, at the box's top, middle or bottom. The box is drawn
+ * unseen with it, so the piece is the box's size on the page and its edges can be dragged.
+ * `height`: how tall its lines are. */
+export const textBlock = (text: string, box: Box, o: BlockStyle) => {
+  const lh = o.lh ?? 1.35, cw = o.charW ?? 0.52, least = o.fs * (o.least ?? 0.45);
+  const m = measurer(o.attrs, o.as);
+  // (widths at size 100: k/100 of it at size k)
+  const wordW = m ?? ((w: string) => w.length * cw * 100), spaceW = m ? m(" ") || 28 : cw * 100;
+  const linesAt = (fs: number) => wrapBy(text, (box.w * 100) / fs, wordW, spaceW);
+  let fs = o.fs, lines = linesAt(fs);
+  const tall = (k: number, size: number) => k * size * lh - size * (lh - 1);
+  while (lines.length && tall(lines.length, fs) > box.h + 0.5 && fs * 0.93 >= least) { fs *= 0.93; lines = linesAt(fs); }
+  const most = Math.max(1, Math.floor((box.h + fs * (lh - 1)) / (fs * lh) + 0.001));
+  if (lines.length > most) {
+    lines = lines.slice(0, most);
+    const t = `${lines[most - 1].text.replace(/[\s.,;:…]+$/, "")}…`;
+    lines[most - 1] = { text: t, words: t.split(" "), end: true };
+  }
+  const al = o.anchor ?? "start", anchor = al === "justify" ? "start" : al;
+  const x = anchor === "middle" ? box.x + box.w / 2 : anchor === "end" ? box.x + box.w : box.x;
+  // (a box with no height of its own: as tall as its words)
+  const height = lines.length ? tall(lines.length, fs) : 0, bh = Number.isFinite(box.h) ? box.h : height;
+  const down = Math.max(0, bh - height) * (o.valign === "middle" ? 0.5 : o.valign === "bottom" ? 1 : 0);
+  const frame = `<rect data-textbox="1" data-pt="${n(o.fs)}" data-align="${al}" data-valign="${o.valign ?? "top"}" x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(bh)}" fill="none"/>`;
+  const svg = frame + lines.map((l, i) => {
+    const y = `y="${n(box.y + down + fs * 0.9 + i * fs * lh)}"`, tail = `${o.attrs} font-size="${n(fs)}" text-rendering="geometricPrecision"`;
+    // (justified: each full line from side to side, the room shared out between its words; set
+    // with true widths at any zoom, as they were measured, not to the screen's whole pixels)
+    if (al === "justify" && !l.end && l.words.length > 1) {
+      if (!m) return `<text x="${n(box.x)}" ${y} textLength="${n(box.w)}" lengthAdjust="spacing" ${tail}>${esc(l.text)}</text>`;
+      const k = fs / 100, ink = l.words.reduce((a, w) => a + wordW(w) * k, 0), gap = (box.w - ink) / (l.words.length - 1);
+      let at = box.x;
+      const spans = l.words.map(w => { const s = `<tspan x="${n(at)}">${esc(w)}</tspan>`; at += wordW(w) * k + gap; return s; });
+      return `<text ${y} ${tail}>${spans.join("")}</text>`;
+    }
+    return `<text${fitAttr(box.w)} x="${n(x)}" ${y}${anchor !== "start" ? ` text-anchor="${anchor}"` : ""} ${tail}>${esc(l.text)}</text>`;
+  }).join("");
+  return { svg, lines: lines.map(l => l.text), fs, box: { ...box, h: bh }, height };
 };
 
 /** A piece sized by `f` about the page point `a` (from its place before). */
@@ -139,7 +237,14 @@ export const extrasSvg = (extras: PrintExtra[] | undefined, sponsors: Sponsor[] 
     if (e.hidden || !onHole(e.holes)) continue;
     const X = e.x * W, Y = e.y * H, w = e.w * W;
     let body = "";
-    if (e.kind === "text") {
+    if (e.kind === "text" && (e.wrap || e.bh !== undefined)) {
+      // (in a box: wrapped to its width, set smaller to fit its height)
+      const size = e.size ?? 24, h = e.bh !== undefined ? e.bh * H : Infinity;
+      const b = textBlock(fillIn(e.text ?? "", facts), { x: X, y: Y, w, h }, { fs: size, lh: 1.2, least: 0.25, charW: e.bold ? 0.6 : 0.55, anchor: e.align, valign: e.valign, attrs: `font-family="${pieceFont(e.font || font)}" font-weight="${e.bold ? 700 : 500}"${e.italic ? ` font-style="italic"` : ""} fill="${e.color ?? ink}"` });
+      const pad = size * 0.4;
+      if (e.fill) body += `<rect x="${n(X - pad)}" y="${n(Y - pad)}" width="${n(w + pad * 2)}" height="${n(b.box.h + pad * 2)}" rx="${n(pad)}" fill="${e.fill}" data-fill="1"/>`;
+      body += b.svg;
+    } else if (e.kind === "text") {
       const size = e.size ?? 24, lines = fillIn(e.text ?? "", facts).split("\n");
       const ax = e.align === "middle" ? X + w / 2 : e.align === "end" ? X + w : X;
       // (a panel behind it: as wide as its box, or as its longest line when that's wider)
@@ -148,7 +253,7 @@ export const extrasSvg = (extras: PrintExtra[] | undefined, sponsors: Sponsor[] 
         const left = e.align === "middle" ? X + w / 2 - tw / 2 : e.align === "end" ? X + w - tw : X;
         body += `<rect x="${n(left - pad)}" y="${n(Y - pad)}" width="${n(tw + pad * 2)}" height="${n(lines.length * size * 1.2 + pad * 2)}" rx="${n(pad)}" fill="${e.fill}" data-fill="1"/>`;
       }
-      body += lines.map((l, i) => `<text x="${n(ax)}" y="${n(Y + size * (0.9 + i * 1.2))}" text-anchor="${e.align ?? "start"}" font-family="${pieceFont(e.font || font)}" font-weight="${e.bold ? 700 : 500}"${e.italic ? ` font-style="italic"` : ""} font-size="${n(size)}" fill="${e.color ?? ink}">${esc(l)}</text>`).join("");
+      body += lines.map((l, i) => `<text x="${n(ax)}" y="${n(Y + size * (0.9 + i * 1.2))}" text-anchor="${e.align === "justify" ? "start" : e.align ?? "start"}" font-family="${pieceFont(e.font || font)}" font-weight="${e.bold ? 700 : 500}"${e.italic ? ` font-style="italic"` : ""} font-size="${n(size)}" fill="${e.color ?? ink}">${esc(l)}</text>`).join("");
     } else if (e.kind === "image" && e.src) {
       body = `<image href="${e.src}" x="${n(X)}" y="${n(Y)}" width="${n(w)}" height="${n(w * (e.aspect ?? 1))}" preserveAspectRatio="xMidYMid meet"${e.opacity !== undefined && e.opacity < 1 ? ` opacity="${n(e.opacity)}"` : ""}/>`;
     } else if (e.kind === "sponsor") {

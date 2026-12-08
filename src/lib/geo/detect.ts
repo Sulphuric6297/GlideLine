@@ -503,13 +503,61 @@ export const openClearings = (m: Uint8Array, w: number, h: number, cellM: number
 // A clearing or lane this wide (m, about 26 ft) stays open in a stand of trees; less is filled.
 const CLEARING_M = 8;
 
+/** How wide and how long a shape is (m), from each of its cells' distance to its edge (`dt`, in
+ * cells): a strip's cells lie a quarter of its width deep on average; its length is its area over
+ * that. A round or square shape is about twice as long as wide this way, a strip far more. */
+export const shapeSize = (comp: number[], dt: Float32Array, cellM: number) => {
+  let s = 0;
+  for (const i of comp) s += dt[i];
+  const width = Math.max(cellM, Math.max(0, (4 * s) / comp.length - 1) * cellM);
+  return { width, length: (comp.length * cellM * cellM) / width };
+};
+
+/**
+ * Trees along a strip of canopy (a tree belt, a row of trees): the cells of `comp` (`dt`: their
+ * distance to the strip's edge, in cells), the deepest first, each tree as wide as the strip is
+ * there; the next no nearer than ROW_SPACE times its crown, none narrower than `minR` cells.
+ */
+export const treesAlong = (comp: number[], dt: Float32Array, w: number, minR: number): DetectedTree[] => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of comp) {
+    const x = i % w, y = (i - x) / w;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const taken = new Uint8Array(bw * bh);
+  const out: DetectedTree[] = [];
+  for (const i of comp.filter(k => dt[k] >= minR).sort((a, b) => dt[b] - dt[a])) {
+    const x = i % w, y = (i - x) / w;
+    if (taken[(y - y0) * bw + (x - x0)]) continue;
+    const r = dt[i], R = r * ROW_SPACE;
+    out.push({ x: x + 0.5, y: y + 0.5, radiusPx: r });
+    for (let b = Math.max(y0, Math.floor(y - R)); b <= Math.min(y1, Math.ceil(y + R)); b++)
+      for (let a = Math.max(x0, Math.floor(x - R)); a <= Math.min(x1, Math.ceil(x + R)); a++)
+        if ((a - x) ** 2 + (b - y) ** 2 <= R * R) taken[(b - y0) * bw + (a - x0)] = 1;
+  }
+  return out;
+};
+// Trees in a row stand this many crown radii apart (their crowns touch, a little over each other).
+const ROW_SPACE = 1.8;
+// A stand no wider than this (m), and at least BELT_LONG times as long, is a belt of trees: trees
+// in a row along it, not woods.
+export const BELT_M = 15;
+export const BELT_LONG = 4;
+// The narrowest crown in a belt (m, radius).
+const BELT_MIN_R = 1.5;
+
 /**
  * Stands of trees from a canopy mask (`cellM` m a cell): crowns a few meters apart joined (gaps
  * up to `gapM`), thin strings of crowns and specks dropped, clearings and lanes of `clearingM` or
  * more kept open, stands of at least `minAreaM2`. Outlines in cells, clockwise; `into`, when given,
- * gets 1 in every cell of a stand.
+ * gets 1 in every cell of a stand. With `belts`, a long narrow stand (a tree belt along a field, a
+ * line of trees along a road) is no stand: its trees go there instead, in a row along it.
  */
-export const standRegions = (mask: Uint8Array, w: number, h: number, cellM: number, opts: { gapM?: number; thinM?: number; rimM?: number; minAreaM2?: number; clearingM?: number; into?: Uint8Array } = {}): Region[] => {
+export const standRegions = (mask: Uint8Array, w: number, h: number, cellM: number, opts: { gapM?: number; thinM?: number; rimM?: number; minAreaM2?: number; clearingM?: number; into?: Uint8Array; belts?: DetectedTree[] } = {}): Region[] => {
   let m = close(mask, w, h, Math.max(1, Math.round((opts.gapM ?? 5) / 2 / cellM)));
   // (a string of single crowns is trees in a row, not woods: those stay trees)
   m = open(m, w, h, Math.max(1, Math.round((opts.thinM ?? 4) / 2 / cellM)));
@@ -519,15 +567,31 @@ export const standRegions = (mask: Uint8Array, w: number, h: number, cellM: numb
   const keep = new Uint8Array(w * h);
   for (const c of components(m, w, h, minPx)) for (const i of c) keep[i] = 1;
   openClearings(keep, w, h, cellM, opts.clearingM);
-  const stands = components(keep, w, h, minPx);
+  let stands = components(keep, w, h, minPx);
   if (opts.into) for (const c of stands) for (const i of c) opts.into[i] = 1;
+  const belts = opts.belts;
+  if (belts) {
+    const dt = distanceTransform(keep, w, h);
+    stands = stands.filter(c => {
+      const { width, length } = shapeSize(c, dt, cellM);
+      if (width > BELT_M || length < BELT_LONG * width) return true;
+      belts.push(...treesAlong(c, dt, w, BELT_MIN_R / cellM));
+      return false;
+    });
+  }
   return stands.map(c => ({ outline: traceOutline(w, h, c), areaPx: c.length }));
 };
 
+// A photo's woods: crowns this far apart (m) are one stand, and a clearing this wide stays open
+// (closer to the photo than the measured trees' stands).
+const PHOTO_GAP_M = 3.5;
+const PHOTO_CLEARING_M = 6;
+
 /** Stands of trees on a photo: its canopy patches (crowns a few meters apart joined) of at least
- * `minAreaM2`, clearings and lanes about 26 ft across or more kept open. */
-export const woodsRegions = (canopy: Canopy, minAreaM2 = 400, into?: Uint8Array): Region[] =>
-  standRegions(canopy.mask, canopy.w, canopy.h, canopy.mpp, { minAreaM2, rimM: canopy.rimM, into });
+ * `minAreaM2`, clearings and lanes about 20 ft across or more kept open. With `belts`, the long
+ * narrow ones are rows of trees there instead. */
+export const woodsRegions = (canopy: Canopy, minAreaM2 = 400, into?: Uint8Array, belts?: DetectedTree[]): Region[] =>
+  standRegions(canopy.mask, canopy.w, canopy.h, canopy.mpp, { minAreaM2, rimM: canopy.rimM, into, belts, gapM: PHOTO_GAP_M, clearingM: PHOTO_CLEARING_M });
 
 /** Stands of trees measured from the air: their crowns (plan ft) joined wherever they come within
  * `gapFt` of each other, each stand of at least `minTrees` trees traced around its crowns (in

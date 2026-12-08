@@ -1,10 +1,10 @@
-// Denmark: the ground and the trees from Danmarks Højdemodel (Dataforsyningen, with a token), the
-// token row in the import, the spring photo's address, and the Danish kinds of trees. The place
+// Denmark: the ground and the trees from Danmarks Højdemodel (Datafordeler, with an API key), the
+// key row in the import, the spring photo's address, and the Danish kinds of trees. The place
 // is made up and lies off the coast; the height model is stubbed.
 import { deflateSync } from "zlib";
 import { type Page } from "@playwright/test";
 import { test, expect, course, importSite } from "./fixtures";
-import { dkTokenLike, inDenmark, toUtm32 } from "../../src/lib/geo/denmark";
+import { DK_ORTO_WMS, dhmCoverages, dkTokenLike, inDenmark, ortoLayerIn, toUtm32 } from "../../src/lib/geo/denmark";
 import { serviceImageUrl } from "../../src/lib/geo/photoSources";
 import { LOOK_VARIANTS, regionAt } from "../../src/lib/treeMix";
 import { findStateOrtho } from "../../src/lib/geo/imagery";
@@ -49,26 +49,37 @@ const groundAt = (x: number) => 20 + 0.02 * (x - mid.x);
 const TOWER = { x: mid.x + 80, y: mid.y - 60 };
 const treeAt = (x: number, y: number) => Math.abs(x - TOWER.x) < 8 && Math.abs(y - TOWER.y) < 8 ? 65 : Math.max(0, ...TREES.map(t => { const d = Math.hypot(x - t.x, y - t.y); return d < 5 ? 14 * Math.cos((d / 5) * (Math.PI / 2)) : 0; }));
 
-/** The place found, the token saved, and the height model answering (`asked`: what it was asked for). */
-const inDenmarkHere = async (page: Page, opts: { token?: boolean; busyFirst?: boolean } = {}) => {
+/** The place found, the key saved, and the height model answering (`asked`: what it was asked for).
+ * Asked whether it takes a key: "wrong-token" refused, any other taken (its capabilities naming the
+ * ground and the surface "terrain" and "surface"); `check.now` "offline": not reached. */
+/** A WCS's capabilities naming its layers otherwise than the height model always has. */
+const CAPS = `<WCS_Capabilities><Service><name>WCS</name></Service><ContentMetadata><CoverageOfferingBrief><name>terrain</name></CoverageOfferingBrief><CoverageOfferingBrief><name>surface</name></CoverageOfferingBrief></ContentMetadata></WCS_Capabilities>`;
+
+const inDenmarkHere = async (page: Page, opts: { token?: boolean; busyFirst?: boolean; check?: { now: "answer" | "offline" } } = {}) => {
   const asked: string[] = [];
   let busy = !!opts.busyFirst;
   await page.route(/arcgisonline\.com\/.*\/tile\/\d+\/\d+\/\d+|tile\.openstreetmap\.org\/\d+\/\d+\/\d+/, route => route.fulfill({ contentType: "image/png", body: TILE }));
   await page.route(/GeocodeServer\/suggest/, route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ suggestions: [{ text: `${DK.label}, Denmark`, magicKey: "k1", isCollection: false }] }) }));
   await page.route(/GeocodeServer\/findAddressCandidates/, route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ candidates: [{ address: DK.label, score: 100, location: { x: DK.lon, y: DK.lat } }] }) }));
-  await page.route(/api\.dataforsyningen\.dk\/dhm_wcs_DAF/, route => {
+  await page.route(/wcs\.datafordeler\.dk\/DHMNedboer\/dhm_wcs\/1\.0\.0\/WCS/, route => {
     const q = new URL(route.request().url()).searchParams;
+    if (q.get("request") === "GetCapabilities") {
+      if (opts.check?.now === "offline") return route.abort();
+      // (as Datafordeler: no key, refused and readable; a key refused, its answer unreadable to the page)
+      if (!q.get("apikey")) return route.fulfill({ status: 401, headers: { "access-control-allow-origin": "*" }, body: "" });
+      return q.get("apikey") === "wrong-token" ? route.abort("failed") : route.fulfill({ status: 200, contentType: "text/xml", body: CAPS });
+    }
     // (a busy moment: the first piece asked for times out at the gateway)
     if (busy) { busy = false; return route.fulfill({ status: 504, body: "Gateway Time-out" }); }
-    asked.push(`${q.get("coverage")} ${q.get("crs")} ${q.get("token")}`);
+    asked.push(`${q.get("coverage")} ${q.get("crs")} ${q.get("apikey")}`);
     const [x0, y0, x1, y1] = q.get("bbox")!.split(",").map(Number), w = +q.get("width")!, h = +q.get("height")!;
     expect(Math.max(w, h)).toBeLessThanOrEqual(800);
     const px = (x1 - x0) / w;
-    const top = q.get("coverage") === "dhm_overflade";
+    const top = q.get("coverage") === "surface";
     const body = floatTiff(w, h, (i, j) => { const x = x0 + (i + 0.5) * px, y = y1 - (j + 0.5) * px; return groundAt(x) + (top ? treeAt(x, y) : 0); });
     return route.fulfill({ status: 200, contentType: "image/tiff", body });
   });
-  if (opts.token !== false) await page.evaluate(() => localStorage.setItem("glideline-dk-token", "test-token"));
+  if (opts.token !== false) await page.evaluate(() => localStorage.setItem("glideline-dk-apikey", "test-token"));
   return asked;
 };
 
@@ -83,7 +94,7 @@ test("Denmark: where it is, UTM 32, the spring photo's WMS and the Danish kinds 
   for (const [name, lat, lon] of abroad) expect(at(lat, lon), name).toBe(false);
   // (what could be a token, and what's typed or pasted by mistake)
   for (const t of ["test-token", "0123456789abcdef0123456789abcdef", " abcd1234EFGH "]) expect(dkTokenLike(t), t).toBe(true);
-  for (const t of ["", "short", "my password is hunter2", "https://dataforsyningen.dk/", "a b c d e f g h"]) expect(dkTokenLike(t), t).toBe(false);
+  for (const t of ["", "short", "my password is hunter2", "https://datafordeler.dk/", "a b c d e f g h"]) expect(dkTokenLike(t), t).toBe(false);
   // (on the zone's middle meridian: 500 km east; either side of it, mirrored)
   expect(toUtm32(56, 9).x).toBeCloseTo(500000, 3);
   const e = toUtm32(56, 10).x - 500000, w = 500000 - toUtm32(56, 8).x;
@@ -92,8 +103,23 @@ test("Denmark: where it is, UTM 32, the spring photo's WMS and the Danish kinds 
   // (a degree of latitude: about 111 km)
   expect(toUtm32(57, 9).y - toUtm32(56, 9).y).toBeGreaterThan(111000);
   expect(toUtm32(57, 9).y - toUtm32(56, 9).y).toBeLessThan(111500);
-  const url = new URL(serviceImageUrl("https://api.dataforsyningen.dk/orto_foraar_DAF", { wms: { layer: "orto_foraar" } }, "1,2,3,4", 64, 32));
+  const url = new URL(serviceImageUrl(DK_ORTO_WMS, { wms: { layer: "orto_foraar" } }, "1,2,3,4", 64, 32));
   expect(Object.fromEntries(url.searchParams)).toMatchObject({ service: "WMS", request: "GetMap", layers: "orto_foraar", crs: "EPSG:3857", bbox: "1,2,3,4", width: "64", height: "32", format: "image/jpeg" });
+  // (Datafordeler's photo asked for with the key as apikey, on the layer its capabilities name)
+  const dk = new URL(serviceImageUrl(DK_ORTO_WMS, { wms: { layer: "ignored", dkToken: true } }, "1,2,3,4", 64, 32));
+  expect(dk.searchParams.has("apikey")).toBe(true);
+  expect(dk.searchParams.has("token")).toBe(false);
+  expect(dk.searchParams.get("layers")).toBe("orto_foraar");
+  expect(DK_ORTO_WMS).toBe("https://wms.datafordeler.dk/GeoDanmarkOrto/orto_foraar/1.0.0/WMS");
+  // (the height model's and the photo's layers read off their capabilities: the hillshades and the
+  // old survey never taken for them)
+  const wcs = `<WCS_Capabilities><Service><name>WCS</name></Service><CoverageOfferingBrief><name>dhm_terraen_skyggekort</name></CoverageOfferingBrief><CoverageOfferingBrief><name>dhm_historik_terraen</name></CoverageOfferingBrief><CoverageOfferingBrief><name>dhm_terraen_04</name></CoverageOfferingBrief><CoverageOfferingBrief><wcs:name>dhm_overflade_04</wcs:name></CoverageOfferingBrief></WCS_Capabilities>`;
+  expect(dhmCoverages(wcs)).toEqual({ dhm_terraen: "dhm_terraen_04", dhm_overflade: "dhm_overflade_04" });
+  expect(dhmCoverages("<x><name>dhm_overflade</name><name>dhm_terraen</name></x>")).toEqual({ dhm_terraen: "dhm_terraen", dhm_overflade: "dhm_overflade" });
+  expect(dhmCoverages("")).toEqual({});
+  expect(ortoLayerIn("<Layer><Name>GeoDanmarkOrto</Name><Layer><Name>orto_foraar_2025</Name></Layer><Layer><Name>orto_foraar</Name></Layer></Layer>")).toBe("orto_foraar");
+  expect(ortoLayerIn("<Layer><Name>orto_foraar_12_5</Name></Layer>")).toBe("orto_foraar_12_5");
+  expect(ortoLayerIn("")).toBeUndefined();
   expect(LOOK_VARIANTS.beech.shape).toBe("broadleaf");
   // (the spring photo in the site picker over Bornholm too, not only Jutland and the islands)
   expect(findStateOrtho(55.1, 14.7)?.id).toBe("dk");
@@ -108,51 +134,93 @@ test("Denmark: where it is, UTM 32, the spring photo's WMS and the Danish kinds 
   expect(r?.recommended).toEqual(["spruce", "beech", "oak"]);
 });
 
-test("in Denmark the import asks for a Dataforsyningen token; saved, it shows Saved · Change and the height model is the ground and the measured trees", async ({ page }) => {
+test("in Denmark the import asks for a Datafordeler API key (a Dataforsyningen token saved before isn't sent); saved and accepted, it shows Works · Change and the height model is the ground and the measured trees", async ({ page }) => {
   await inDenmarkHere(page, { token: false });
+  await page.evaluate(() => localStorage.setItem("glideline-dk-token", "old-dataforsyningen-token"));
   await page.getByTestId("welcome-find").click();
   await page.getByLabel("Search address").fill("Springfield Park");
   await page.getByRole("button", { name: /Springfield Park/ }).first().click();
   await expect(page.locator('[data-testid=import-what][data-here=ready]')).toBeVisible({ timeout: 90_000 });
   const row = page.getByTestId("dk-token");
-  await expect(row.getByRole("link", { name: "Get a free token" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "Get a free API key" })).toBeVisible();
   // (no token: the ground as anywhere, no measured trees)
   await expect(page.getByTestId("bring-ground")).not.toContainText("DHM");
   await expect(page.getByTestId("bring-lidar")).toHaveCount(0);
   // (a sentence pasted by mistake is no token: nothing saved, and it says so)
-  await row.getByPlaceholder("Token").fill("not a token, a sentence");
-  await row.getByPlaceholder("Token").press("Enter");
+  await row.getByPlaceholder("API key").fill("not a token, a sentence");
+  await row.getByPlaceholder("API key").press("Enter");
   await expect(row.getByTestId("dk-token-bad")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-token"))).toBeNull();
-  await row.getByPlaceholder("Token").fill("test-token");
+  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-apikey"))).toBeNull();
+  await row.getByPlaceholder("API key").fill("test-token");
   await expect(row.getByTestId("dk-token-bad")).toHaveCount(0);
-  await row.getByPlaceholder("Token").press("Enter");
-  await expect(row).toContainText("Saved");
-  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-token"))).toBe("test-token");
+  await row.getByPlaceholder("API key").press("Enter");
+  // (Datafordeler asked whether it takes it: it does)
+  await expect(row.getByTestId("dk-token-state")).toHaveAttribute("data-state", "works");
+  await expect(row).toContainText("Works");
+  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-apikey"))).toBe("test-token");
   // (what the spot has is looked up again with the token: up to 7 s by itself)
   await expect(page.getByTestId("bring-ground")).toContainText("DHM 0.4 m", { timeout: 30_000 });
   await expect(page.getByTestId("bring-lidar")).toContainText("DHM");
   // Change: the field again, the token kept until a new one is saved
   await row.getByTestId("dk-token-change").click();
-  await expect(row.getByPlaceholder("Token")).toBeVisible();
-  await row.getByPlaceholder("Token").press("Escape");
-  await expect(row).toContainText("Saved");
+  await expect(row.getByPlaceholder("API key")).toBeVisible();
+  await row.getByPlaceholder("API key").press("Escape");
+  await expect(row).toContainText("Works");
   // Remove: the token gone from the browser, the field back, the ground as anywhere again
   await row.getByTestId("dk-token-remove").click();
-  await expect(row.getByPlaceholder("Token")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-token"))).toBeNull();
+  await expect(row.getByPlaceholder("API key")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("glideline-dk-apikey"))).toBeNull();
   await expect(page.getByTestId("bring-ground")).not.toContainText("DHM", { timeout: 30_000 });
   await expect(page.getByTestId("bring-lidar")).toHaveCount(0);
+});
+
+test("the key is checked with Datafordeler: Works, Not accepted (used nowhere then: no DHM), or not reached (Try again)", async ({ page }) => {
+  const check = { now: "answer" as "answer" | "offline" };
+  await inDenmarkHere(page, { token: false, check });
+  const asked: string[] = [];
+  page.on("request", r => { if (r.url().includes("GetCapabilities")) asked.push(r.url()); });
+  await page.getByTestId("welcome-find").click();
+  await page.getByLabel("Search address").fill("Springfield Park");
+  await page.getByRole("button", { name: /Springfield Park/ }).first().click();
+  await expect(page.locator('[data-testid=import-what][data-here=ready]')).toBeVisible({ timeout: 90_000 });
+  const row = page.getByTestId("dk-token");
+  // A key Datafordeler refuses: said so, and the ground and trees as without one
+  await row.getByPlaceholder("API key").fill("wrong-token");
+  await row.getByPlaceholder("API key").press("Enter");
+  await expect(row.getByTestId("dk-token-refused")).toHaveText("Not accepted by Datafordeler");
+  await expect(row.getByTestId("dk-token-state")).toHaveAttribute("data-state", "refused");
+  await expect(page.getByTestId("bring-ground")).not.toContainText("DHM", { timeout: 30_000 });
+  await expect(page.getByTestId("bring-lidar")).toHaveCount(0);
+  // (only the token went: the height model's capabilities, nothing of the site)
+  expect(asked.length).toBeGreaterThan(0);
+  const q = new URL(asked[0]).searchParams;
+  expect([...q.keys()].sort()).toEqual(["apikey", "request", "service", "version"]);
+  expect(asked.every(u => !u.includes("dataforsyningen"))).toBe(true);
+  // Another, with Datafordeler out of reach: kept and used, Try again
+  check.now = "offline";
+  await row.getByTestId("dk-token-change").click();
+  await row.getByPlaceholder("API key").fill("test-token");
+  await row.getByPlaceholder("API key").press("Enter");
+  await expect(row.getByTestId("dk-token-offline")).toContainText("Couldn't reach Datafordeler");
+  await expect(row).toContainText("Saved");
+  await expect(page.getByTestId("bring-ground")).toContainText("DHM 0.4 m", { timeout: 30_000 });
+  // Reached again: it works
+  check.now = "answer";
+  await row.getByTestId("dk-token-again").click();
+  await expect(row.getByTestId("dk-token-state")).toHaveAttribute("data-state", "works");
+  await expect(row.getByTestId("dk-token-offline")).toHaveCount(0);
+  await expect(row).toContainText("Works");
 });
 
 test("a site in Denmark comes in on Danmarks Højdemodel: its ground, and the trees standing on it (asked for in pieces, a timed-out one asked again)", async ({ page }) => {
   const asked = await inDenmarkHere(page, { busyFirst: true });
   await importSite(page);
   const doc = await course(page);
-  expect(asked.some(a => a === "dhm_terraen EPSG:25832 test-token")).toBe(true);
-  expect(asked.some(a => a === "dhm_overflade EPSG:25832 test-token")).toBe(true);
-  // (no piece bigger than Dataforsyningen answers in time: the surface in more than one)
-  expect(asked.filter(a => a.startsWith("dhm_overflade")).length).toBeGreaterThan(1);
+  // (each layer by the name the capabilities gave it)
+  expect(asked.some(a => a === "terrain EPSG:25832 test-token")).toBe(true);
+  expect(asked.some(a => a === "surface EPSG:25832 test-token")).toBe(true);
+  // (no piece bigger than Datafordeler answers in time: the surface in more than one)
+  expect(asked.filter(a => a.startsWith("surface")).length).toBeGreaterThan(1);
   expect(doc.site.elevationSource).toBe("DHM");
   expect(doc.lidar?.source).toBe("DHM");
   // (the five trees, each where it stands and about as tall)

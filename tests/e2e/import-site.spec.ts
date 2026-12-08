@@ -5,7 +5,8 @@ import { getGeoBounds } from "../../src/lib/geo/core";
 import { outlineFrom } from "../../src/lib/geo/parks";
 import { kindFromName, rankSuggestions } from "../../src/lib/geo/geocode";
 import { clipPathToRect, clipPolygonToRect, pointInPolygon as inPoly, polygonArea as polyArea } from "../../src/lib/geom";
-import { boxFill, traceOutline, waterRegions, woodsRegions, type Canopy } from "../../src/lib/geo/detect";
+import { boxFill, traceOutline, waterRegions, woodsRegions, type Canopy, type DetectedTree } from "../../src/lib/geo/detect";
+import { findNature } from "../../src/lib/geo/natureFind";
 import { decodeMvt, joinLines, tileFeatures, withoutTwins } from "../../src/lib/geo/vectorTiles";
 import { courseFromMap, osmFeatureItems, parkSummary, reframeDesign, wallsFt } from "../../src/lib/importSite";
 import { requiredCredit } from "../../src/lib/mapSvg";
@@ -383,9 +384,9 @@ plain("tree stands and ponds traced into outlines; lone crowns, pools and courts
   plainExpect(stands).toHaveLength(1);
   const o = stands[0].outline;
   const xs = o.map(q => q.x), ys = o.map(q => q.y);
-  // Around the whole stand (and a little past the crowns' edges), not the lone crown
-  plainExpect(Math.min(...xs)).toBeLessThan(23);
-  plainExpect(Math.max(...xs)).toBeGreaterThan(80);
+  // Around the whole stand (about at the crowns' edges), not the lone crown
+  plainExpect(Math.min(...xs)).toBeLessThan(25);
+  plainExpect(Math.max(...xs)).toBeGreaterThan(78);
   plainExpect(Math.max(...ys)).toBeGreaterThan(65);
   plainExpect(Math.max(...xs)).toBeLessThan(110);
   plainExpect(Math.abs(polyArea(o))).toBeGreaterThan(stands[0].areaPx * 0.85);
@@ -410,6 +411,55 @@ plain("tree stands and ponds traced into outlines; lone crowns, pools and courts
   const wx = water[0].outline.map(q => q.x);
   plainExpect(Math.min(...wx)).toBeLessThan(28);
   plainExpect(Math.max(...wx)).toBeLessThan(110);
+});
+
+plain("tree belts and rows of trees on the photo come in as trees along them, not as woods; woods stay woods (pure logic)", () => {
+  // A canopy mask: a belt of crowns 6 m wide and 180 m long, and a stand of woods 78 x 66 m
+  const mpp = 0.3, w = 700, h = 520;
+  const mask = new Uint8Array(w * h);
+  const disc = (cx: number, cy: number, r: number) => { for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) mask[y * w + x] = 1; };
+  for (let x = 20; x < 620; x += 17) disc(x, 60, 10);
+  for (let y = 280; y < 500; y += 14) for (let x = 40; x < 300; x += 14) disc(x, y, 9);
+  const belts: DetectedTree[] = [];
+  const stands = woodsRegions({ mask, mpp, w, h, rimM: 0.6 } as unknown as Canopy, undefined, undefined, belts);
+  plainExpect(stands).toHaveLength(1);
+  plainExpect(Math.min(...stands[0].outline.map(p => p.y))).toBeGreaterThan(250);
+  // (the belt: trees along its middle, end to end, crowns as wide as it is)
+  plainExpect(belts.length).toBeGreaterThan(25);
+  plainExpect(belts.every(t => Math.abs(t.y - 60.5) <= 4 && t.radiusPx * mpp > 2 && t.radiusPx * mpp < 4.5)).toBe(true);
+  plainExpect(Math.min(...belts.map(t => t.x))).toBeLessThan(40);
+  plainExpect(Math.max(...belts.map(t => t.x))).toBeGreaterThan(600);
+  // Without belts, as before: the belt is a woods area of its own
+  plainExpect(woodsRegions({ mask, mpp, w, h, rimM: 0.6 } as unknown as Canopy)).toHaveLength(2);
+
+  // A photo with a near-infrared band: a row of single crowns a couple of meters apart, a belt,
+  // woods and a lone tree on a lawn
+  const W = 600, H = 420;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const data = new Uint8ClampedArray(W * H * 4), nir = new Uint8Array(W * H);
+  const crowns: [number, number, number][] = [];
+  for (let x = 40; x < 560; x += 22) crowns.push([x, 60, 8]);
+  for (let x = 30; x < 560; x += 17) crowns.push([x, 140, 11]);
+  for (let y = 230; y < 400; y += 14) for (let x = 40; x < 260; x += 14) crowns.push([x, y, 9]);
+  crowns.push([450, 320, 12]);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    let c = [118, 150, 78].map(v => v + (rnd() - 0.5) * 6), q = 150 + (rnd() - 0.5) * 8;
+    for (const [cx, cy, r] of crowns) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) { const k = 0.6 + rnd() * 0.4; c = [40 * k, 80 * k, 35 * k]; q = 200 * (0.8 + 0.2 * k); break; }
+    data.set([c[0], c[1], c[2], 255], i * 4);
+    nir[i] = q;
+  }
+  const found = findNature({ pixels: { data, width: W, height: H }, nir, mpp });
+  const along = (y0: number, y1: number) => found.trees.filter(t => t.y > y0 && t.y < y1);
+  // (24 crowns in the row, 31 in the belt: about one tree each, every few meters end to end)
+  plainExpect(along(40, 80).length).toBeGreaterThan(18);
+  plainExpect(along(40, 80).length).toBeLessThan(34);
+  plainExpect(along(110, 170).length).toBeGreaterThan(15);
+  plainExpect(Math.max(...along(40, 80).map(t => t.x)) - Math.min(...along(40, 80).map(t => t.x))).toBeGreaterThan(450);
+  // (the woods one area, no trees of their own; the lone tree on its own)
+  plainExpect(found.woods).toHaveLength(1);
+  plainExpect(found.trees.filter(t => t.y > 170).map(t => [Math.round(t.x), Math.round(t.y)])).toEqual([[450, 320]]);
 });
 
 plain("no stray paths from OpenStreetMap: road crossings, sidewalks, squares, indoor and underground ways, parking aisles left out (pure logic)", () => {

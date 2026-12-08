@@ -1,6 +1,6 @@
-// Denmark's own maps, from Dataforsyningen (Klimadatastyrelsen; free, with a free token, and
+// Denmark's own maps, from Datafordeler (Klimadatastyrelsen; free, with a free API key, and
 // open to any website): the ground and the surface of Danmarks Højdemodel (DHM, 0.4 m), so the
-// trees standing on it (the surface over the ground), and the spring aerial photo. The token is
+// trees standing on it (the surface over the ground), and the spring aerial photo. The key is
 // the visitor's own, kept in this browser only.
 import { FEET_PER_METER, type GeoBounds } from "./core";
 import type { GeoRef } from "../geoRef";
@@ -10,26 +10,92 @@ import type { LidarTree, P } from "../../types";
 
 export { DK_REGIONS, inDenmark } from "./dkArea";
 
-export const DATAFORSYNINGEN = "https://api.dataforsyningen.dk";
-/** Where a free token is made. */
-export const DK_TOKEN_PAGE = "https://dataforsyningen.dk/";
+/** Datafordeler's height model (WCS 1.0.0) and spring photo (WMS 1.3.0), both taking an API key
+ * as `apikey` in the address. */
+export const DK_WCS = "https://wcs.datafordeler.dk/DHMNedboer/dhm_wcs/1.0.0/WCS";
+export const DK_ORTO_WMS = "https://wms.datafordeler.dk/GeoDanmarkOrto/orto_foraar/1.0.0/WMS";
+/** Where a free API key is made (an account, an IT-system, then API-Keys under it). */
+export const DK_TOKEN_PAGE = "https://datafordeler.dk/konto/login-oversigt/";
 export { DHM_CREDIT } from "./dkArea";
 export const ORTO_CREDIT = "GeoDanmark ortofoto © Klimadatastyrelsen";
 
 // ---------------------------------------------------------------- the token
 
-const TOKEN_KEY = "glideline-dk-token";
+// (a Datafordeler API key; the Dataforsyningen token saved before it was kept under another name,
+// and isn't sent here)
+const TOKEN_KEY = "glideline-dk-apikey";
 const listeners = new Set<() => void>();
-export const dkToken = (): string => {
+/** The key saved in this browser, whatever Datafordeler said of it. */
+export const dkSavedToken = (): string => {
   try {
     return localStorage.getItem(TOKEN_KEY)?.trim() ?? "";
   } catch {
     return "";
   }
 };
-/** Whether text could be a token (letters, digits, - and _, no spaces; 8 to 128 of them): what's
- * typed or pasted is saved, and sent to Dataforsyningen, only then. */
-export const dkTokenLike = (text: string) => /^[A-Za-z0-9_-]{8,128}$/.test(text.trim());
+/** The key to use: the one saved, unless Datafordeler refused it. */
+export const dkToken = (): string => {
+  const t = dkSavedToken();
+  return t && checks.get(t) !== "refused" ? t : "";
+};
+
+/** What Datafordeler said of a key: being asked, accepted, refused, or not reached. */
+export type DkCheck = "checking" | "works" | "refused" | "offline";
+const checks = new Map<string, DkCheck>();
+/** What Datafordeler said of the saved key (null: not asked yet, or none saved). */
+export const dkCheck = (): DkCheck | null => checks.get(dkSavedToken()) ?? null;
+
+/** The height model's layers as Datafordeler names them (its capabilities, read when the key is
+ * checked); the names it has always had until then. */
+const coverages: Record<DhmLayer, string> = { dhm_terraen: "dhm_terraen", dhm_overflade: "dhm_overflade" };
+/** The ground's and the surface's layers among the names a WCS's capabilities list. */
+export const dhmCoverages = (capabilities: string): Partial<Record<DhmLayer, string>> => {
+  const names = [...capabilities.matchAll(/<(?:\w+:)?name>\s*([^<\s]+)\s*<\/(?:\w+:)?name>/gi)].map(m => m[1]);
+  const pick = (exact: string, part: RegExp) => names.find(n => n.toLowerCase() === exact) ?? names.find(n => part.test(n) && !/skygge|hillshade|historik/i.test(n));
+  const out: Partial<Record<DhmLayer, string>> = {};
+  const g = pick("dhm_terraen", /terr/i), s = pick("dhm_overflade", /overflade|surface/i);
+  if (g) out.dhm_terraen = g;
+  if (s) out.dhm_overflade = s;
+  return out;
+};
+/** The spring photo's layer as the WMS names it (read when the key is checked). */
+let ortoLayer = "orto_foraar";
+export const dkOrtoLayer = () => ortoLayer;
+/** The spring photo's layer among the names a WMS's capabilities list. */
+export const ortoLayerIn = (capabilities: string): string | undefined => {
+  const names = [...capabilities.matchAll(/<(?:\w+:)?Name>\s*([^<\s]+)\s*<\/(?:\w+:)?Name>/g)].map(m => m[1]);
+  return names.find(n => n.toLowerCase() === "orto_foraar") ?? names.find(n => /orto_foraar/i.test(n));
+};
+
+/** Datafordeler asked whether it takes the saved key (its height model's capabilities, the key
+ * alone sent); not again while it's being asked. Everything using the key hears the answer. */
+export const checkDkToken = async (): Promise<DkCheck | null> => {
+  const t = dkSavedToken();
+  if (!t) return null;
+  if (checks.get(t) === "checking") return "checking";
+  checks.set(t, "checking");
+  listeners.forEach(f => f());
+  let said: DkCheck;
+  try {
+    const res = await fetch(`${DK_WCS}?${new URLSearchParams({ service: "WCS", version: "1.0.0", request: "GetCapabilities", apikey: t })}`);
+    said = res.status === 401 || res.status === 403 ? "refused" : res.ok ? "works" : "offline";
+    if (said === "works") {
+      Object.assign(coverages, dhmCoverages(await res.text().catch(() => "")));
+      const wms = await fetch(`${DK_ORTO_WMS}?${new URLSearchParams({ service: "WMS", version: "1.3.0", request: "GetCapabilities", apikey: t })}`).then(r => (r.ok ? r.text() : "")).catch(() => "");
+      ortoLayer = ortoLayerIn(wms) ?? ortoLayer;
+    }
+  } catch {
+    // (a key it refuses is answered without leave for a web page to read it, as if not reached: it's
+    // reached if it answers the same without a key)
+    said = await fetch(`${DK_WCS}?${new URLSearchParams({ service: "WCS", version: "1.0.0", request: "GetCapabilities" })}`).then(() => "refused" as const, () => "offline" as const);
+  }
+  checks.set(t, said);
+  listeners.forEach(f => f());
+  return said;
+};
+/** Whether text could be an API key (letters, digits and - _ . ~ + / =, no spaces; 8 to 256 of
+ * them): what's typed or pasted is saved, and sent to Datafordeler, only then. */
+export const dkTokenLike = (text: string) => /^[A-Za-z0-9_.~+/=-]{8,256}$/.test(text.trim()) && !/^https?/i.test(text.trim());
 export const setDkToken = (token: string) => {
   try {
     if (token.trim()) localStorage.setItem(TOKEN_KEY, token.trim());
@@ -72,25 +138,25 @@ const utmBox = (b: GeoBounds, margin: number) => {
   return { x0: Math.min(...cs.map(c => c.x)) - margin, y0: Math.min(...cs.map(c => c.y)) - margin, x1: Math.max(...cs.map(c => c.x)) + margin, y1: Math.max(...cs.map(c => c.y)) + margin };
 };
 
-/** The most pixels a side one request asks for: a bigger one can time out at Dataforsyningen. */
+/** The most pixels a side one request asks for: a bigger one can time out at Datafordeler. */
 export const DHM_TILE = 800;
 
 /** One piece of a layer (a GetCoverage), as values row by row from the north; tried three times
- * (Dataforsyningen sometimes answers a busy moment with a 502 or 504). */
+ * (Datafordeler sometimes answers a busy moment with a 502 or 504). */
 const dhmPiece = async (layer: DhmLayer, x0: number, y0: number, w: number, h: number, px: number, token: string, signal?: AbortSignal) => {
   const q = new URLSearchParams({
-    service: "WCS", version: "1.0.0", request: "GetCoverage", coverage: layer,
+    service: "WCS", version: "1.0.0", request: "GetCoverage", coverage: coverages[layer],
     crs: "EPSG:25832", response_crs: "EPSG:25832",
     bbox: [x0, y0, x0 + w * px, y0 + h * px].map(v => v.toFixed(2)).join(","),
-    width: String(w), height: String(h), format: "GTiff", token
+    width: String(w), height: String(h), format: "GTiff", apikey: token
   });
   let last: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise(r => setTimeout(r, 800 * attempt));
     try {
-      const res = await fetch(`${DATAFORSYNINGEN}/dhm_wcs_DAF?${q}`, { signal });
-      if (res.status === 401 || res.status === 403) throw Object.assign(new Error("Dataforsyningen refused the token"), { final: true });
-      if (!res.ok) throw new Error(`Dataforsyningen ${res.status}`);
+      const res = await fetch(`${DK_WCS}?${q}`, { signal });
+      if (res.status === 401 || res.status === 403) throw Object.assign(new Error("Datafordeler refused the API key"), { final: true });
+      if (!res.ok) throw new Error(`Datafordeler ${res.status}`);
       const { fromArrayBuffer } = await import("geotiff");
       const image = await (await fromArrayBuffer(await res.arrayBuffer())).getImage();
       if (image.getWidth() !== w || image.getHeight() !== h) throw Object.assign(new Error("The height model sent another size"), { final: true });
@@ -108,7 +174,7 @@ const dhmPiece = async (layer: DhmLayer, x0: number, y0: number, w: number, h: n
  * DHM_TILE pixels a side, four at a time. */
 export const fetchDhm = async (b: GeoBounds, layer: DhmLayer, px: number, opts: { token?: string; signal?: AbortSignal; onPiece?: () => void } = {}): Promise<Raster> => {
   const token = opts.token ?? dkToken();
-  if (!token) throw new Error("No Dataforsyningen token");
+  if (!token) throw new Error("No Datafordeler API key");
   const box = utmBox(b, 4 * px);
   const w = Math.max(2, Math.ceil((box.x1 - box.x0) / px)), h = Math.max(2, Math.ceil((box.y1 - box.y0) / px));
   const y1 = box.y0 + h * px;

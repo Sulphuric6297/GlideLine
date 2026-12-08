@@ -10,7 +10,6 @@ import { changeDoc, useCourse, useEditor } from "../../state/course";
 import { PAPER } from "../../lib/mapSvg";
 import { SIGN_SIZES, type SignSize } from "../../lib/teeSign";
 import { HOLE_PAGES, type HolePageSize } from "../../lib/holePage";
-import { rememberBoard } from "../printouts";
 import type { PaperSize } from "../../types";
 import { DesignPanel } from "../DesignPanel";
 import { InToolSheet, setToolOpen } from "../pageToolState";
@@ -46,7 +45,7 @@ function SizeOf({ tool }: { tool: string }) {
     <div className="px-4 pt-2 -mb-1"><Field label="Size"><Select label={label} value={value} onChange={set}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field></div>
   );
   if (tool === "fold-paper") return field("Paper size", style.paper, Object.entries(PAPER).map(([k, p]) => [k, p.label]), v => changeDoc(d => ({ style: { ...d.style, paper: v as PaperSize } })));
-  if (tool === "sign-settings" && holes) return field("Tee sign size", style.signSize ?? "18x12", Object.entries(SIGN_SIZES).map(([k, p]) => [k, p.label]), v => { rememberBoard(v as SignSize); changeDoc(d => ({ style: { ...d.style, signSize: v as SignSize } })); });
+  if (tool === "sign-settings" && holes) return field("Tee sign size", style.signSize ?? "18x12", Object.entries(SIGN_SIZES).map(([k, p]) => [k, p.label]), v => changeDoc(d => ({ style: { ...d.style, signSize: v as SignSize } })));
   if (tool === "page-settings") return field("Hole page size", style.holePageSize ?? "letter", Object.entries(HOLE_PAGES).map(([k, p]) => [k, p.label]), v => changeDoc(d => ({ style: { ...d.style, holePageSize: v as HolePageSize } })));
   return null;
 }

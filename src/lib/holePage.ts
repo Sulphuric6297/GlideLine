@@ -46,17 +46,6 @@ export const holeLengths = (doc: CourseDoc, holeId: string) => {
   };
 };
 
-/** Wraps text into lines of at most `max` characters. */
-const wrap = (text: string, max: number) => {
-  const out: string[] = [];
-  let cur = "";
-  for (const w of text.split(/\s+/).filter(Boolean)) {
-    if ((cur + " " + w).trim().length > max && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim();
-  }
-  if (cur) out.push(cur);
-  return out;
-};
-
 /** Hole page looks: everything (the usual page), or just the hole (its picture across the page and
  * its number; every other piece left out to start with, a click away in Layers). */
 export const HOLE_PAGE_LOOKS = [{ id: "standard", label: "Everything" }, { id: "justhole", label: "Just the hole" }] as const;
@@ -203,10 +192,8 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
     chips(nx, y + 20 * u);
     P.group(parts, at, "lengths");
     parts.push(P.wrap("facts", `<text${fitAttr(W - nx - m)} x="${n(nx)}" y="${n(y + 46 * u)}" font-family="${HEAD}" font-weight="600" font-size="${n(12 * u)}" letter-spacing="${n(0.6 * u)}" fill="#ffffff">${esc(facts.join("  ·  "))}</text>`));
-    const maxChars = Math.max(12, Math.floor((W - m - nx) / (9.5 * u * 0.55)));
-    at = parts.length;
-    wrap(notes, maxChars).slice(0, 2).forEach((l, i) => parts.push(`<text${fitAttr(W - nx - m)} x="${n(nx)}" y="${n(y + 64 * u + i * 13 * u)}" font-family="${BODY}" font-size="${n(9.5 * u)}" fill="#e5e7eb">${esc(l)}</text>`));
-    P.group(parts, at, "notes");
+    // (two lines, set smaller to fit; its edges dragged on the page)
+    if (notes) parts.push(P.wrap("notes", P.block("notes", notes, { x: nx, y: y + 64 * u - 9.5 * u * 0.9, w: W - nx - m, h: 13 * u + 9.5 * u }, { fs: 9.5 * u, lh: 13 / 9.5, charW: 0.55, attrs: `font-family="${BODY}" fill="#e5e7eb"` }).svg));
   } else {
     const y = H - footH;
     parts.push(P.wrap("footer", `<rect y="${n(y)}" width="${n(W)}" height="${n(footH)}" fill="${PAPER}" data-fill="1"/><line x1="0" x2="${n(W)}" y1="${n(y)}" y2="${n(y)}" stroke="${INK}" stroke-opacity="0.2"/>`));
@@ -224,7 +211,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
     at = parts.length;
     if (notes && notesHead) parts.push(`<text${fitAttr(nw)} x="${n(nx)}" y="${n(y + 22 * u)}" font-family="${HEAD}" font-weight="700" font-size="${n(12 * u)}" letter-spacing="${n(0.8 * u)}" fill="${INK}">${esc(notesHead)}</text>`);
     const fs = 9.5 * u;
-    wrap(notes, Math.max(10, Math.floor(nw / (fs * 0.52)))).slice(0, 6).forEach((l, i) => parts.push(`<text${fitAttr(nw)} x="${n(nx)}" y="${n(y + (notesHead ? 40 : 22) * u + i * fs * 1.35)}" font-family="${BODY}" font-size="${n(fs)}" fill="${INK}">${esc(l)}</text>`));
+    if (notes) parts.push(P.block("notes", notes, { x: nx, y: y + (notesHead ? 40 : 22) * u - fs * 0.9, w: nw, h: 6 * fs * 1.35 - fs * 0.35 }, { fs, attrs: `font-family="${BODY}" fill="${INK}"` }).svg);
     P.group(parts, at, "notes");
     // Bottom line: what the colors mean, and which hole of how many
     const by = H - 10 * u;

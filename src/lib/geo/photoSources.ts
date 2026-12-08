@@ -4,7 +4,7 @@
 // statewide: services that only cover their own state. All are free, need no key and allow any
 // website (CORS). Only quick metadata calls here; the photo itself is downloaded in imagery.ts.
 import { FEET_PER_METER, METERS_PER_DEG_LAT, mercatorBbox, type GeoBounds } from "./core";
-import { DATAFORSYNINGEN, DK_REGIONS, ORTO_CREDIT, dkToken } from "./denmark";
+import { DK_ORTO_WMS, DK_REGIONS, ORTO_CREDIT, dkOrtoLayer, dkToken } from "./denmark";
 
 export type PhotoSourceId = "naip" | "ky" | "nc" | "in" | "oh" | "pa" | "va" | "tn" | "wi" | "ny" | "nj" | "ct" | "md" | "mo" | "dk" | "esri";
 /** In leaf (late spring to early fall), bare (late fall to early spring), or between. */
@@ -72,13 +72,13 @@ const dateInName = (v: unknown) => {
 
 export const IMAGE_SERVICES: ImageService[] = [
   {
-    // (Denmark's spring photo, with a Dataforsyningen token)
+    // (Denmark's spring photo, with a Datafordeler API key)
     id: "dk",
     label: "GeoDanmark orthophoto",
     credit: ORTO_CREDIT,
     kind: "aerial",
     regions: DK_REGIONS,
-    urls: [`${DATAFORSYNINGEN}/orto_foraar_DAF`],
+    urls: [DK_ORTO_WMS],
     metersPerPx: 0.125,
     maxPx: 4000,
     // (flown in spring before the leaves are out, as the states' own are: no canopy is read off it)
@@ -193,7 +193,7 @@ const inRegion = (s: ImageService, b: GeoBounds) => s.regions.some(r => overlaps
  * ArcGIS map service's export, an image service's exportImage, or a WMS's GetMap. */
 export const serviceImageUrl = (url: string, s: { map?: boolean; wms?: ImageService["wms"] }, bbox3857: string, w: number, h: number, o: { png?: boolean; bands?: string } = {}) => {
   if (s.wms) {
-    const q = new URLSearchParams({ service: "WMS", version: "1.3.0", request: "GetMap", layers: s.wms.layer, styles: "", crs: "EPSG:3857", bbox: bbox3857, width: String(w), height: String(h), format: o.png ? "image/png" : "image/jpeg", ...(o.png ? { transparent: "true" } : {}), ...(s.wms.dkToken ? { token: dkToken() } : {}) });
+    const q = new URLSearchParams({ service: "WMS", version: "1.3.0", request: "GetMap", layers: s.wms.dkToken ? dkOrtoLayer() : s.wms.layer, styles: "", crs: "EPSG:3857", bbox: bbox3857, width: String(w), height: String(h), format: o.png ? "image/png" : "image/jpeg", ...(o.png ? { transparent: "true" } : {}), ...(s.wms.dkToken ? { apikey: dkToken() } : {}) });
     return `${url}?${q}`;
   }
   if (s.map) return `${url}/export?${new URLSearchParams({ bbox: bbox3857, bboxSR: "3857", imageSR: "3857", size: `${w},${h}`, format: o.png ? "png" : "jpg", transparent: o.png ? "true" : "false", f: "image" })}`;

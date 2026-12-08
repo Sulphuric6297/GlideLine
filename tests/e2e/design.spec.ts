@@ -3,12 +3,13 @@ import { test, expect, addHole, blankCourse, classicLook, course, editorState, i
 import { areaPath, autoWalks, createAmenity, createArea, createBasket, createDropZone, createEmptyCourse, createLine, createMando, createTee, createTree, curves, drawnAreas, linePath, newHole, normalizeCourse, widthAlong, widthsWithEnd, widthsWithout, widthsWithPoint, widthVaries } from "../../src/lib/course";
 import { contourInterval, meander, paintedFrom, paintedLine } from "../../src/lib/forest";
 import { contoursOf, reliefExaggeration } from "../../src/lib/relief";
-import { dist, distanceToPath } from "../../src/lib/geom";
-import { BASKET_MARKS, EARTH, LINE_CREAM, PRINT_EARTH, basketMark, bestRotation, lineStyleOf, renderMapLayers, renderPoster } from "../../src/lib/mapSvg";
+import { dist, distanceToPath, rotatePoint } from "../../src/lib/geom";
+import { BASKET_MARKS, EARTH, LINE_CREAM, PRINT_EARTH, basketMark, bestRotation, lineStyleOf, renderMapLayers, renderPoster, viewCovers } from "../../src/lib/mapSvg";
 import { holeStats } from "../../src/lib/holeStats";
 import { CIRCLE_ONE_FT } from "../../src/constants";
-import { renderScorecard, renderTeeSign } from "../../src/lib/teeSign";
+import { LOOK_COLORS, SIGN_SIZES, holeMap, renderScorecard, renderTeeSign, signMapDoc, signOf, switchLook } from "../../src/lib/teeSign";
 import { renderHolePage } from "../../src/lib/holePage";
+import { textBlock } from "../../src/lib/pieces";
 import { tallGrassOf } from "../../src/lib/landscapes";
 
 /** Where the woods are painted, in Site, Trees (the 3D map's, the illustrated map drawing the same), and back to the Map step. */
@@ -670,8 +671,8 @@ plain("tee signs: wide and tall layouts, notes, next hole", () => {
   const trailTall = renderTeeSign(doc, doc.holes[1].id, "12x18", { contours: null, hillshade: null })!;
   plainExpect(trailTall.svg).toContain('data-part="hole-map"');
   plainExpect(trailTall.svg).not.toContain('data-part="spot-green"');
-  // (the hole sheets keep their own page)
-  plainExpect(renderTeeSign(doc, doc.holes[1].id, "letter", { contours: null, hillshade: null })!.svg).not.toContain('data-part="tee-chip"');
+  // (every look on paper too)
+  plainExpect(renderTeeSign(doc, doc.holes[1].id, "letter", { contours: null, hillshade: null })!.svg).toContain('data-part="tee-chip"');
   doc.style.sign = undefined;
   const first = renderTeeSign(doc, doc.holes[0].id, "12x18", { contours: null, hillshade: null })!;
   plainExpect(first.height).toBe(18 * 72);
@@ -1632,17 +1633,19 @@ plain("tee signs: other holes faded, left out or shown; each part shown or left 
   const sign = (id: string, size: "18x12" | "12x18" = "18x12") => renderTeeSign(doc, id, size, art)!.svg;
   // (Classic's pure blue pads, to count them by)
   doc.style.lineLook = undefined;
-  // Other holes faded by default (as much as asked), shown as clear, or left out (their tees gone)
+  // Other holes left out by default (their tees gone), faded (as much as asked), or shown as clear
   const blue = (svg: string) => (svg.match(/<polygon points="[^"]*" fill="#2563eb"/g) ?? []).length;
+  doc.style.sign = { others: "shown" };
   const allTees = blue(sign(h1.id));
   plainExpect(allTees).toBeGreaterThan(0);
+  doc.style.sign = undefined;
+  plainExpect(blue(sign(h1.id))).toBe(allTees / 2);
+  doc.style.sign = { others: "faded" };
   plainExpect(sign(h1.id)).toContain('opacity="0.3"');
-  doc.style.sign = { fade: 0.15 };
+  doc.style.sign = { others: "faded", fade: 0.15 };
   plainExpect(sign(h1.id)).toContain('opacity="0.15"');
   doc.style.sign = { others: "shown" };
   plainExpect(sign(h1.id)).not.toContain('opacity="0.15"');
-  doc.style.sign = { others: "hidden" };
-  plainExpect(blue(sign(h1.id))).toBe(allTees / 2);
   // Parts left out for every hole: the par and the course's name
   doc.style.sign = { show: { par: false, courseName: false } };
   for (const id of [h1.id, h2.id]) {
@@ -1720,4 +1723,511 @@ test("a scale bar can't be sized by hand on any printout (it would measure wrong
   const before = await label();
   await page.evaluate(() => { const d = (window as any).__dgCourse(); (window as any).__dgActions.style({ sign: { ...(d.style.sign ?? {}), layout: { ...(d.style.sign?.layout ?? {}), map: { scale: 2 } } } }); });
   await expect.poll(label).not.toBe(before);
+});
+
+/** A tee sign on A4 paper in the Map step, its hole's map painted. */
+const a4Sign = async (page: import("@playwright/test").Page) => {
+  await blankCourse(page);
+  await addHole(page, { x: 300, y: 700 }, { x: 650, y: 650 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^3\s*Map$/ }).click();
+  await page.getByRole("tab", { name: "Tee sign" }).click();
+  await page.getByLabel("Tee sign size").selectOption("a4");
+};
+
+test("a tee sign's piece follows the pointer while the page is drawn again, and stays where it's dropped", async ({ page }) => {
+  await a4Sign(page);
+  await painted(page);
+  const par = page.getByTestId("design-page").locator('[data-el="par"]');
+  const b = (await par.boundingBox())!;
+  // (where it's drawn, frame by frame)
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__parAt = [];
+    const tick = () => {
+      const el = document.querySelector('[data-testid=design-page] [data-el="par"]');
+      if (el) w.__parAt.push(el.getBoundingClientRect().x);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 30, b.y + b.height / 2 + 20, { steps: 5 });
+  // The page changes meanwhile (as when the map's painting is ready)
+  await page.evaluate(() => (window as any).__dgStore.getState().change((d: any) => ({ style: { ...d.style, title: "Ridge Run" } }), false));
+  await page.waitForTimeout(300);
+  await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2 + 40, { steps: 5 });
+  await expect.poll(async () => (await par.boundingBox())!.x - b.x).toBeGreaterThan(40);
+  await page.mouse.up();
+  await expect(page.getByTestId("design-page")).toContainText(/ridge run/i);
+  await expect.poll(async () => (await par.boundingBox())!.x - b.x).toBeGreaterThan(40);
+  await page.waitForTimeout(300);
+  // Never back where it started once it had moved, not even for a frame as it was let go
+  const xs: number[] = await page.evaluate(() => (window as any).__parAt);
+  const moved = xs.findIndex(x => x > b.x + 20);
+  expect(moved).toBeGreaterThanOrEqual(0);
+  expect(xs.slice(moved).filter(x => x < b.x + 20)).toEqual([]);
+});
+
+test("a tee sign's lettering stays inside its room when the page is zoomed", async ({ page }) => {
+  await a4Sign(page);
+  await page.evaluate(() => (window as any).__dgStore.getState().change((d: any) => ({ holes: d.holes.map((h: any) => ({ ...h, name: "The Long Walk Down Through The Old Oak Hollow" })) }), false));
+  const name = page.getByTestId("design-page").locator('[data-el="holeName"] text').first();
+  const fits = () => name.evaluate(t => (t as SVGTextElement).getComputedTextLength() <= Number(t.getAttribute("data-fit")) + 0.5);
+  await expect.poll(fits).toBe(true);
+  await page.getByTestId("design-scroll").locator("..").getByRole("button", { name: "Zoom in" }).first().click();
+  await page.waitForTimeout(300);
+  expect(await fits()).toBe(true);
+});
+
+plain("another view's painting stands in only where it covers most of the new one", () => {
+  const v = { cx: 500, cy: 500, rotation: 0, scale: 1, width: 400, height: 600 };
+  plainExpect(viewCovers(v, v)).toBeCloseTo(1);
+  plainExpect(viewCovers(v, { ...v, cx: 700 })).toBeCloseTo(0.5);
+  plainExpect(viewCovers(v, { ...v, cx: 2000 })).toBe(0);
+  // (a closer look at the middle: all of it covered; a wider one: only a part)
+  plainExpect(viewCovers(v, { ...v, scale: 2 })).toBeCloseTo(1);
+  plainExpect(viewCovers(v, { ...v, scale: 0.5 })).toBeCloseTo(0.25);
+});
+
+plain("Column, Medallion and Banner tee signs at every size: number, par, lengths, rules, sponsors, distance rings", () => {
+  const doc = sample();
+  const id = doc.holes[1].id, art = { contours: null, hillshade: null };
+  doc.style.sponsors = [{ id: "s1", name: "Maple Hardware" }, { id: "s2", name: "Riverside Cafe", holes: [doc.holes[0].id] }];
+  plainExpect(SIGN_SIZES.a3).toMatchObject({ w: 11.69, h: 16.54 });
+  for (const look of ["column", "medallion", "banner"] as const) {
+    doc.style.sign = { look };
+    for (const size of ["a4", "a3", "letter", "12x18", "18x24", "18x12"] as const) {
+      const sign = renderTeeSign(doc, id, size, art)!;
+      plainExpect(sign.width).toBe(SIGN_SIZES[size].w * 72);
+      // (each piece its own, to move, size or restyle)
+      // (Medallion lists each tee only when there's more than one: the length is under the par)
+      for (const piece of ["band", "map", "number", "par", look === "medallion" ? "length" : "lengths", "notes", "sponsors"]) plainExpect(sign.svg, `${look} ${size} ${piece}`).toContain(`data-el="${piece}"`);
+      plainExpect(sign.svg).toMatch(/PAR 3|Par 3/);
+      plainExpect(sign.svg).toContain("Creek &amp; beyond OB");
+      // (the hole's own sponsors only)
+      plainExpect(sign.svg).toContain("MAPLE HARDWARE");
+      plainExpect(sign.svg).not.toContain("RIVERSIDE CAFE");
+    }
+  }
+  // Distance rings: Medallion's own, the others' when asked for; Sponsors can be left off
+  doc.style.sign = { look: "medallion" };
+  plainExpect(renderTeeSign(doc, id, "a4", art)!.svg).toContain('data-part="rings"');
+  doc.style.sign = { look: "column" };
+  plainExpect(renderTeeSign(doc, id, "a4", art)!.svg).not.toContain('data-part="rings"');
+  doc.style.sign = { look: "column", show: { rings: true, sponsors: false } };
+  const asked = renderTeeSign(doc, id, "a4", art)!.svg;
+  plainExpect(asked).toContain('data-part="rings"');
+  plainExpect(asked).not.toContain('data-el="sponsors"');
+  doc.style.sign = { look: "classic", show: { rings: true } };
+  plainExpect(renderTeeSign(doc, id, "12x18", art)!.svg).toContain('data-part="rings"');
+});
+
+test("tee signs: a look picked in its own colors, any look on A4 or A3, colors for every sign, distance rings", async ({ page }) => {
+  await a4Sign(page);
+  const pageSvg = page.getByTestId("design-page");
+  // Medallion on A4: it stays A4, in its own colors
+  await page.getByTestId("sign-look-medallion").click();
+  await expect.poll(async () => (await course(page)).style.sign?.look).toBe("medallion");
+  expect((await course(page)).style.signSize).toBe("a4");
+  expect((await course(page)).style.card).toMatchObject(LOOK_COLORS.medallion!);
+  await expect(pageSvg.locator('[data-part="rings"]')).toHaveCount(1);
+  // Banner next: its own colors in place of Medallion's
+  await page.getByTestId("sign-look-banner").click();
+  await expect.poll(async () => (await course(page)).style.card?.header).toBe(LOOK_COLORS.banner!.header);
+  // A3
+  await page.getByLabel("Tee sign size").selectOption("a3");
+  await expect.poll(async () => (await course(page)).style.signSize).toBe("a3");
+  expect((await course(page)).style.sign?.look).toBe("banner");
+  await expect(pageSvg.locator('[data-el="number"]')).toHaveCount(1);
+  // Colors for every sign; a look picked then keeps them
+  await page.getByTestId("sign-colors-navy").click();
+  await expect.poll(async () => (await course(page)).style.card?.header).toBe("#14213d");
+  await page.getByTestId("sign-look-column").click();
+  await expect.poll(async () => (await course(page)).style.sign?.look).toBe("column");
+  expect((await course(page)).style.card?.header).toBe("#14213d");
+  // Distance rings on Column, one undo step
+  await expect(pageSvg.locator('[data-part="rings"]')).toHaveCount(0);
+  await page.getByTestId("sign-parts").getByText("Distance rings").click();
+  await expect(pageSvg.locator('[data-part="rings"]')).toHaveCount(1);
+  await page.keyboard.press("Control+z");
+  await expect(pageSvg.locator('[data-part="rings"]')).toHaveCount(0);
+});
+
+test("a Column tee sign's pieces are moved like any look's", async ({ page }) => {
+  await a4Sign(page);
+  await page.getByTestId("sign-look-column").click();
+  const num = page.getByTestId("design-page").locator('[data-el="number"]');
+  const b = (await num.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.number?.dx ?? 0).toBeGreaterThan(0);
+});
+
+const LONG_RULES = "OB: the path left of the fairway and the creek right of the green. Drop zone by the big oak for anything OB on the left. Mando: pass the lone pine on its right. The parking lot is behind the basket.";
+
+plain("a block of words wraps to its box, gets smaller to fit its height, and only then is cut short", () => {
+  const box = { x: 0, y: 0, w: 200, h: 60 };
+  const roomy = textBlock(LONG_RULES, { ...box, h: 1000 }, { fs: 12, attrs: "" });
+  plainExpect(roomy.fs).toBe(12);
+  plainExpect(roomy.lines.length).toBeGreaterThan(4);
+  const tight = textBlock(LONG_RULES, box, { fs: 12, attrs: "" });
+  plainExpect(tight.fs).toBeLessThan(12);
+  plainExpect(tight.height).toBeLessThanOrEqual(60.5);
+  plainExpect(tight.lines.join(" ")).not.toContain("…");
+  // (narrower: more lines; far too small: the smallest it may get, and "…")
+  plainExpect(textBlock(LONG_RULES, { ...box, w: 100, h: 1000 }, { fs: 12, attrs: "" }).lines.length).toBeGreaterThan(roomy.lines.length);
+  const cut = textBlock(LONG_RULES, { ...box, h: 14 }, { fs: 12, attrs: "", least: 0.8 });
+  plainExpect(cut.lines.at(-1)).toMatch(/…$/);
+  // (its box drawn unseen with it; with no height, as tall as its words)
+  plainExpect(tight.svg).toContain('data-textbox="1"');
+  plainExpect(textBlock("Hole 3", { ...box, h: Infinity }, { fs: 12, attrs: "" }).box.h).toBeCloseTo(12, 0);
+});
+
+plain("the hole's notes on every look sit in a box its place can make wider or taller; text added wraps in its box", () => {
+  const doc = sample(), id = doc.holes[1].id, art = { contours: null, hillshade: null };
+  doc.holes[1].notes = LONG_RULES;
+  const lineCount = (svg: string) => (svg.match(/<g data-el="notes"[\s\S]*?<\/g>/)?.[0].match(/<text /g) ?? []).length;
+  for (const look of ["classic", "trailhead", "fieldguide", "openview", "column", "medallion", "banner"] as const) {
+    for (const size of ["12x18", "18x12", "a4"] as const) {
+      doc.style.sign = { look };
+      const own = renderTeeSign(doc, id, size, art)!.svg;
+      plainExpect(own, `${look} ${size}`).toContain('data-textbox="1"');
+      // (twice as tall: as many lines or more, never fewer)
+      doc.style.sign = { look, layout: { notes: { bh: 2.5 } } };
+      plainExpect(lineCount(renderTeeSign(doc, id, size, art)!.svg), `${look} ${size}`).toBeGreaterThanOrEqual(lineCount(own));
+    }
+  }
+  doc.style.sign = { look: "column", layout: { notes: { bh: 3 } } };
+  const tall = lineCount(renderTeeSign(doc, id, "a4", art)!.svg);
+  doc.style.sign = { look: "column", layout: { notes: { bh: 3, bw: 0.6 } } };
+  plainExpect(lineCount(renderTeeSign(doc, id, "a4", art)!.svg)).toBeGreaterThan(tall);
+  // The hole page's notes too
+  plainExpect(renderHolePage(doc, id, "letter", art)!.svg).toContain('data-textbox="1"');
+  // Text added: one line as typed, until it's given a box; then wrapped to its width
+  doc.style.sign = { extras: [{ id: "t1", kind: "text", text: "Watch for walkers on the path", x: 0.1, y: 0.1, w: 0.1, size: 24 }] };
+  const one = renderTeeSign(doc, id, "a4", art)!.svg.match(/<g data-el="x:t1"[\s\S]*?<\/g>/)![0];
+  plainExpect(one.match(/<text /g)).toHaveLength(1);
+  doc.style.sign = { extras: [{ id: "t1", kind: "text", text: "Watch for walkers on the path", x: 0.1, y: 0.1, w: 0.1, size: 24, wrap: true }] };
+  const wrapped = renderTeeSign(doc, id, "a4", art)!.svg.match(/<g data-el="x:t1"[\s\S]*?<\/g>/)![0];
+  plainExpect(wrapped.match(/<text /g)!.length).toBeGreaterThan(1);
+});
+
+test("dragging a side of the hole's notes or of added text makes its box wider, narrower, taller or shorter; one undo step", async ({ page }) => {
+  await a4Sign(page);
+  await page.evaluate(t => (window as any).__dgStore.getState().change((d: any) => ({ holes: d.holes.map((h: any) => ({ ...h, notes: t })) }), false), `${LONG_RULES} ${LONG_RULES}`);
+  await page.getByTestId("sign-look-column").click();
+  const notes = page.getByTestId("design-page").locator('[data-el="notes"]');
+  const nb = (await notes.boundingBox())!;
+  await page.mouse.click(nb.x + 10, nb.y + 5);
+  await expect.poll(async () => (await editorState(page)).designSel).toBe("notes");
+  const lines = () => notes.locator("text").count();
+  const letters = async () => Number(await notes.locator("text").first().getAttribute("font-size"));
+  const before = await lines(), size0 = await letters();
+  const past = (await page.evaluate(() => (window as any).__dgHistory())).past;
+  // Taller: more lines
+  const bot = (await page.getByTestId("page-side-b").boundingBox())!;
+  await page.mouse.move(bot.x + bot.width / 2, bot.y + bot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bot.x + bot.width / 2, bot.y + 140, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.bh ?? 1).toBeGreaterThan(1.5);
+  // (room for its words: back to their own size, or more lines)
+  await expect.poll(async () => (await letters()) > size0 || (await lines()) > before).toBe(true);
+  expect((await page.evaluate(() => (window as any).__dgHistory())).past).toBe(past + 1);
+  // Narrower from its left side: the right side stays put
+  const right = (await notes.boundingBox())!.x + (await notes.boundingBox())!.width;
+  const l = (await page.getByTestId("page-side-l").boundingBox())!;
+  await page.mouse.move(l.x + l.width / 2, l.y + l.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(l.x + 40, l.y + l.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.bw ?? 1).toBeLessThan(0.9);
+  const nb2 = (await notes.boundingBox())!;
+  expect(Math.abs(nb2.x + nb2.width - right)).toBeLessThan(4);
+  // Undo: back a step
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.bw).toBeUndefined();
+  // Text added: narrower, its words wrap
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Text" }).first().click();
+  const id = (await editorState(page)).designSel as string;
+  const r = (await page.getByTestId("page-side-r").boundingBox())!;
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(r.x - 60, r.y + r.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).style.sign?.extras?.find((x: any) => `x:${x.id}` === id)?.wrap).toBe(true);
+  await expect(page.getByTestId("design-page").locator(`[data-el="${id}"] text`)).toHaveCount(2);
+});
+
+plain("a block of words lines up left, centered, right or justified, at its box's top, middle or bottom", () => {
+  const box = { x: 10, y: 20, w: 200, h: 300 };
+  const ys = (svg: string) => [...svg.matchAll(/<text[^>]* y="([\d.]+)"/g)].map(m => Number(m[1]));
+  const top = textBlock(LONG_RULES, box, { fs: 12, attrs: "" });
+  plainExpect(top.svg).toContain('data-pt="12"');
+  plainExpect(textBlock(LONG_RULES, box, { fs: 12, attrs: "", anchor: "middle" }).svg).toContain('text-anchor="middle" ');
+  plainExpect(textBlock(LONG_RULES, box, { fs: 12, attrs: "", anchor: "end" }).svg).toContain('x="210"');
+  // Justified: every line but a paragraph's last from side to side
+  const just = textBlock(LONG_RULES, box, { fs: 12, attrs: "", anchor: "justify" });
+  plainExpect(just.svg.match(/textLength="200"/g)).toHaveLength(just.lines.length - 1);
+  plainExpect(just.svg).not.toContain("text-anchor");
+  // Down the box: its lines as a block at the bottom, or in the middle
+  const bottom = textBlock(LONG_RULES, box, { fs: 12, attrs: "", valign: "bottom" });
+  const middle = textBlock(LONG_RULES, box, { fs: 12, attrs: "", valign: "middle" });
+  const room = box.h - top.height;
+  plainExpect(ys(bottom.svg)[0] - ys(top.svg)[0]).toBeCloseTo(room, 0);
+  plainExpect(ys(middle.svg)[0] - ys(top.svg)[0]).toBeCloseTo(room / 2, 0);
+});
+
+test("a box of words fills its width in its font; − and + size its letters only, and its lines line up across and down the box", async ({ page }) => {
+  await a4Sign(page);
+  await page.getByTestId("sign-look-column").click();
+  await page.getByRole("button", { name: "Text" }).first().click();
+  const id = (await editorState(page)).designSel as string;
+  const exOf = async () => (await course(page)).style.sign?.extras?.find((x: any) => `x:${x.id}` === id);
+  await page.evaluate(([xid, text]) => (window as any).__dgStore.getState().change((d: any) => ({ style: { ...d.style, sign: { ...d.style.sign, extras: d.style.sign.extras.map((x: any) => (`x:${x.id}` === xid ? { ...x, text, w: 0.3, wrap: true, bh: 0.25, size: 20 } : x)) } } }), false), [id, LONG_RULES]);
+  const el = page.getByTestId("design-page").locator(`[data-el="${id}"]`);
+  await expect.poll(() => el.locator("text").count()).toBeGreaterThan(3);
+  // Its lines as wide as the box lets them be, measured in the font they're drawn in
+  const fill = () => el.evaluate(g => {
+    const frame = g.querySelector("rect[data-textbox]") as SVGRectElement;
+    const widest = Math.max(...Array.from(g.querySelectorAll("text")).map(t => (t as SVGTextElement).getComputedTextLength()));
+    return widest / frame.width.baseVal.value;
+  });
+  await expect.poll(fill).toBeGreaterThan(0.85);
+  expect(await fill()).toBeLessThanOrEqual(1.01);
+  // − and +: the letters only, its box as it was (one undo step)
+  const w0 = (await exOf()).w, past = (await page.evaluate(() => (window as any).__dgHistory())).past;
+  await expect(page.getByTestId("piece-size")).toContainText("20");
+  await page.getByTestId("piece-size").getByRole("button", { name: "Smaller" }).click();
+  await expect.poll(async () => (await exOf()).size).toBeLessThan(20);
+  expect((await exOf()).w).toBe(w0);
+  expect((await exOf()).bh).toBe(0.25);
+  expect((await page.evaluate(() => (window as any).__dgHistory())).past).toBe(past + 1);
+  // Across: left, centered, right, justified
+  const align = page.getByTestId("piece-toolbar").getByTestId("piece-align");
+  for (const [to, label] of [["middle", "centered"], ["end", "right"], ["justify", "justified"]] as const) {
+    await align.click();
+    await expect.poll(async () => (await exOf()).align).toBe(to);
+    await expect(align).toHaveAttribute("aria-label", `Lines: ${label}`);
+  }
+  // (justified: each full line reaches the box's right side)
+  const ends = await el.evaluate(g => {
+    const frame = g.querySelector("rect[data-textbox]") as SVGRectElement, right = frame.x.baseVal.value + frame.width.baseVal.value;
+    return Array.from(g.querySelectorAll("text")).slice(0, -1).map(t => right - ((t as SVGTextElement).getBBox().x + (t as SVGTextElement).getBBox().width));
+  });
+  for (const e of ends) expect(Math.abs(e)).toBeLessThan(2);
+  // Down: the lines to the box's bottom
+  const firstY = () => el.locator("text").first().evaluate(t => (t as SVGTextElement).getBBox().y);
+  const y0 = await firstY();
+  await page.getByTestId("piece-toolbar").getByTestId("piece-valign").click();
+  await page.getByTestId("piece-toolbar").getByTestId("piece-valign").click();
+  await expect.poll(async () => (await exOf()).valign).toBe("bottom");
+  await expect.poll(firstY).toBeGreaterThan(y0 + 5);
+  // The hole's notes: letters, alignment and place in the box kept on the sign's layout
+  await page.keyboard.press("Escape");
+  await page.evaluate(t => (window as any).__dgStore.getState().change((d: any) => ({ holes: d.holes.map((h: any) => ({ ...h, notes: t })) }), false), LONG_RULES);
+  const notes = page.getByTestId("design-page").locator('[data-el="notes"]');
+  const nb = (await notes.boundingBox())!;
+  await page.mouse.click(nb.x + 10, nb.y + 5);
+  await expect.poll(async () => (await editorState(page)).designSel).toBe("notes");
+  const pt0 = Number((await page.getByTestId("piece-size").textContent())!.replace(/\D/g, ""));
+  await page.getByTestId("piece-size").getByRole("button", { name: "Bigger" }).click();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.fs ?? 1).toBeGreaterThan(1.05);
+  expect(Number((await page.getByTestId("piece-size").textContent())!.replace(/\D/g, ""))).toBeGreaterThan(pt0);
+  expect((await course(page)).style.sign?.layout?.notes?.scale).toBeUndefined();
+  await page.getByTestId("piece-toolbar").getByTestId("piece-align").click();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.align).toBe("middle");
+  await expect(notes.locator("text").first()).toHaveAttribute("text-anchor", "middle");
+});
+
+plain("each look keeps its own layouts, the course's and each hole's: picked again, they're back", () => {
+  const doc = sample(), [h1, h2] = doc.holes;
+  doc.style.sign = { look: "column", layout: { par: { dx: 0.1 } }, extras: [{ id: "t", kind: "text", text: "Hi", x: 0, y: 0, w: 0.2 }] };
+  h1.sign = { layout: { notes: { bw: 1.5, align: "justify" } } };
+  const classic = switchLook(doc, "classic");
+  plainExpect(classic.style.sign?.look).toBeUndefined();
+  plainExpect(classic.style.sign?.layout).toBeUndefined();
+  plainExpect(classic.holes[0].sign?.layout).toBeUndefined();
+  plainExpect(classic.holes[1]).toBe(h2);
+  // (what was added isn't a look's: it stays)
+  plainExpect(classic.style.sign?.extras).toHaveLength(1);
+  // Laid out in Classic too, then Column again: Column's back, Classic's kept
+  classic.holes[0] = { ...classic.holes[0], sign: { ...classic.holes[0].sign, layout: { notes: { dy: 0.2 } } } };
+  const back = switchLook(classic, "column");
+  plainExpect(back.style.sign?.look).toBe("column");
+  plainExpect(back.style.sign?.layout).toEqual({ par: { dx: 0.1 } });
+  plainExpect(back.holes[0].sign?.layout).toEqual({ notes: { bw: 1.5, align: "justify" } });
+  plainExpect(back.holes[0].sign?.saved?.classic).toEqual({ notes: { dy: 0.2 } });
+  plainExpect(back.style.sign?.saved).toBeUndefined();
+  plainExpect(switchLook(back, "column")).toBe(back);
+});
+
+plain("the course's name and the hole's number are laid out the same on every hole's sign", () => {
+  const doc = sample(), [h1] = doc.holes;
+  doc.style.sign = { look: "column", layout: { number: { dx: 0.05 } } };
+  h1.sign = { layout: { number: { dx: 0.3 }, courseName: { scale: 2 }, notes: { bh: 2 } }, show: { number: false } };
+  const s = signOf(doc, h1.id);
+  plainExpect(s.place("number")).toEqual({ dx: 0.05 });
+  plainExpect(s.place("courseName")).toBeUndefined();
+  plainExpect(s.place("notes")).toEqual({ bh: 2 });
+  plainExpect(s.show("number")).toBe(true);
+});
+
+test("a hole's own layout is kept when another look is picked and back when its look is; the name and number go to every hole", async ({ page }) => {
+  await a4Sign(page);
+  await page.getByTestId("sign-look-column").click();
+  await page.getByTestId("change-scope").getByRole("radio", { name: /only$/ }).click();
+  const pagePiece = (id: string) => page.getByTestId("design-page").locator(`[data-el="${id}"]`);
+  const drag = async (id: string) => {
+    const b = (await pagePiece(id).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + 30, b.y + b.height / 2 + 40, { steps: 6 });
+    await page.mouse.up();
+  };
+  // The par moved on this hole alone
+  await drag("par");
+  await expect.poll(async () => (await course(page)).holes[0].sign?.layout?.par?.dy ?? 0).toBeGreaterThan(0);
+  // The hole's number moved: on every hole's sign
+  await page.keyboard.press("Escape");
+  await drag("number");
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.number?.dy ?? 0).toBeGreaterThan(0);
+  expect((await course(page)).holes[0].sign?.layout?.number).toBeUndefined();
+  await expect(page.getByText("On every hole")).toBeVisible();
+  const mine = (await course(page)).holes[0].sign?.layout;
+  // Classic: a clean sign; Column again: as it was left
+  await page.getByTestId("sign-look-classic").click();
+  await expect.poll(async () => (await course(page)).holes[0].sign?.layout).toBeUndefined();
+  await page.getByTestId("sign-look-column").click();
+  await expect.poll(async () => (await course(page)).holes[0].sign?.layout).toEqual(mine);
+  expect((await course(page)).style.sign?.layout?.number?.dy ?? 0).toBeGreaterThan(0);
+  await expect(page.getByText("laid out as you left it")).toBeVisible();
+});
+
+plain("a sign's hole picture zooms and slides in its frame, the frame as it was", () => {
+  const doc = sample(), id = doc.holes[0].id, art = { contours: null, hillshade: null };
+  const box = { w: 300, h: 500 };
+  const fit = holeMap(doc, id, box, art, 1, "t", true);
+  doc.style.sign = { layout: { map: { zoom: 2, pan: { x: 0, y: -0.1 } } } };
+  const zoomed = holeMap(doc, id, box, art, 1, "t", true);
+  plainExpect(zoomed.view.scale).toBeCloseTo(fit.view.scale * 2, 6);
+  plainExpect(zoomed.view.width).toBe(300);
+  plainExpect(zoomed.svg).toContain('data-pan="300,500,2"');
+  // (slid up the picture, toward the basket: its middle 50 frame-heights' tenths up the hole)
+  const up = rotatePoint({ x: zoomed.view.cx - fit.view.cx, y: zoomed.view.cy - fit.view.cy }, -fit.view.rotation);
+  plainExpect(up.x).toBeCloseTo(0, 3);
+  plainExpect(up.y * fit.view.scale).toBeCloseTo(-50, 3);
+  // Every look's sign, the classic tall one too, draws it so
+  for (const look of ["classic", "column", "medallion", "banner", "trailhead", "fieldguide", "openview"] as const) {
+    doc.style.sign = { look, layout: { map: { zoom: 1.5 } } };
+    plainExpect(renderTeeSign(doc, id, "a4", art)!.svg, look).toContain(",1.5\"");
+  }
+});
+
+test("a sign's hole picture: − and + zoom the map in its frame, a drag slides it; the frame stays put", async ({ page }) => {
+  await a4Sign(page);
+  await page.getByTestId("sign-look-column").click();
+  await painted(page);
+  const map = page.getByTestId("design-page").locator('[data-el="map"]');
+  // (the frame: what's outlined when it's picked)
+  const outline = page.getByTestId("page-selection");
+  const m0 = (await map.boundingBox())!;
+  await page.mouse.click(m0.x + m0.width * 0.8, m0.y + m0.height * 0.5);
+  await expect.poll(async () => (await editorState(page)).designSel).toBe("map");
+  const frame0 = (await outline.boundingBox())!;
+  const size = page.getByTestId("piece-toolbar").getByTestId("piece-size");
+  await expect(size).toContainText("100%");
+  await size.getByRole("button", { name: "Zoom in" }).click();
+  await size.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.map?.zoom ?? 1).toBeCloseTo(1.2544, 3);
+  await expect(size).toContainText("125%");
+  await expect(map.locator("[data-pan]")).toHaveAttribute("data-pan", /,1\.25$/);
+  await page.waitForTimeout(300);
+  const frame1 = (await outline.boundingBox())!;
+  for (const k of ["x", "y", "width", "height"] as const) expect(Math.abs(frame1[k] - frame0[k])).toBeLessThan(2);
+  expect((await course(page)).style.sign?.layout?.map?.scale).toBeUndefined();
+  // A drag slides the map: the frame stays where it is; one undo step
+  const past = (await page.evaluate(() => (window as any).__dgHistory())).past;
+  await page.mouse.move(frame1.x + frame1.width * 0.6, frame1.y + frame1.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(frame1.x + frame1.width * 0.6, frame1.y + frame1.height * 0.5 + 80, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.map?.pan?.y ?? 0).toBeLessThan(-0.01);
+  const lay = (await course(page)).style.sign?.layout?.map;
+  expect(lay?.dx ?? 0).toBe(0);
+  expect(lay?.dy ?? 0).toBe(0);
+  expect((await page.evaluate(() => (window as any).__dgHistory())).past).toBe(past + 1);
+  await page.waitForTimeout(300);
+  const frame2 = (await outline.boundingBox())!;
+  for (const k of ["x", "y", "width", "height"] as const) expect(Math.abs(frame2[k] - frame0[k])).toBeLessThan(2);
+  // Reset: as the look has it
+  await page.getByTestId("piece-reset").click();
+  await expect.poll(async () => (await course(page)).style.sign?.layout?.map).toBeUndefined();
+});
+
+test("a tee sign's map painted once isn't painted again: another look of the same hole, or after a reload", async ({ page }) => {
+  test.setTimeout(240_000);
+  await a4Sign(page);
+  await page.getByTestId("sign-look-column").click();
+  await page.waitForTimeout(300);
+  await painted(page);
+  const painting = () => page.evaluate(() => (window as any).__dgPainting() as boolean);
+  // Medallion shows the same hole: the painting Column has covers it
+  await page.getByTestId("sign-look-medallion").click();
+  await page.waitForTimeout(300);
+  expect(await painting()).toBe(false);
+  await expect(page.getByTestId("design-page").locator("image").first()).toBeAttached();
+  // Kept in the browser: after a reload, both show at once
+  await page.reload();
+  await page.getByRole("button", { name: /^3\s*Map$/ }).click();
+  await page.getByRole("tab", { name: "Tee sign" }).click();
+  await expect(page.getByTestId("design-page").locator("image").first()).toBeAttached({ timeout: 10_000 });
+  await expect.poll(painting, { timeout: 5_000 }).toBe(false);
+  // (kept on this device: read back in a moment, where painting it again takes far longer)
+  await page.getByTestId("sign-look-column").click();
+  await expect.poll(painting, { timeout: 3_000, intervals: [50] }).toBe(false);
+});
+
+plain("a tee sign's map leaves out what's another hole's: its OB, its basket and tee (by default; faded, or shown, as picked)", () => {
+  const doc = sample();
+  const [h1, h2] = doc.holes;
+  // OB set for hole 2 right beside hole 1; OB of no hole far from hole 1; OB of no hole along hole 1
+  const theirs = { ...createLine("ob", [{ x: 150, y: 470 }, { x: 400, y: 470 }]), holeId: h2.id };
+  const far = createLine("ob", [{ x: 800, y: 100 }, { x: 900, y: 100 }]);
+  const near = createLine("ob", [{ x: 100, y: 560 }, { x: 450, y: 560 }]);
+  const road = { ...createLine("road", [{ x: 700, y: 0 }, { x: 900, y: 0 }]), ob: true };
+  doc.items.push(theirs, far, near, road);
+  const ids = (d: ReturnType<typeof signMapDoc>) => new Set(d.items.map(i => i.id));
+  // Hidden (the default): only hole 1's own and what's in play on it
+  const own = signMapDoc(doc, h1.id);
+  plainExpect(ids(own).has(near.id)).toBe(true);
+  plainExpect(ids(own).has(theirs.id)).toBe(false);
+  plainExpect(ids(own).has(far.id)).toBe(false);
+  // (a road marked OB far off: still drawn, without its OB)
+  plainExpect((own.items.find(i => i.id === road.id) as any)?.ob).toBe(false);
+  plainExpect(own.items.some(i => i.type === "basket" && i.holeId === h2.id)).toBe(false);
+  plainExpect(own.items.some(i => i.type === "tee" && i.holeId === h2.id)).toBe(false);
+  // (the sign's key lists only what's on its map: hole 1's own OB, none once that's gone)
+  plainExpect(renderTeeSign(doc, h1.id, "12x18", { contours: null, hillshade: null })!.svg).toMatch(/■<\/tspan> OB/);
+  doc.items = doc.items.filter(i => i.id !== near.id && !(i.type === "area" && i.kind === "ob"));
+  plainExpect(renderTeeSign(doc, h1.id, "12x18", { contours: null, hillshade: null })!.svg).not.toMatch(/■<\/tspan> OB/);
+  doc.items.push(near);
+  // (hole 2 alone on its map keeps its number)
+  plainExpect(signMapDoc(doc, h2.id).holes.map(h => h.number)).toEqual([2]);
+  // Hole 2's sign has its own OB
+  plainExpect(ids(signMapDoc(doc, h2.id)).has(theirs.id)).toBe(true);
+  // Faded: all there, OB of no hole that isn't hole 1's faded with the other holes
+  doc.style.sign = { others: "faded" };
+  const faded = signMapDoc(doc, h1.id);
+  plainExpect((faded.items.find(i => i.id === far.id) as any).holeId).toBe("~other");
+  plainExpect((faded.items.find(i => i.id === near.id) as any).holeId).toBeUndefined();
+  plainExpect(ids(faded).has(theirs.id)).toBe(true);
+  // Shown: as drawn
+  doc.style.sign = { others: "shown" };
+  plainExpect(signMapDoc(doc, h1.id).items).toEqual(doc.items);
 });

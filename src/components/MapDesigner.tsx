@@ -10,15 +10,16 @@ import { changeDoc, useCourse, useEditor, getDoc } from "../state/course";
 import { byNumber, holeLabel } from "../lib/course";
 import { useCanopy, useRelief } from "./useRelief";
 import { moveLabel } from "./PageEditor";
-import { duplicatePicked, extrasOf, movePicked, noteOf, onAskTyping, patchPicked, pickedOf, rememberBoard, removePicked, setDrawn, sizePicked, sizeWordsPicked, takeTyping, type TargetKey } from "./printouts";
+import { boxPicked, boxStartOf, duplicatePicked, extrasOf, movePicked, type BoxStart, noteOf, onAskTyping, panPicked, patchPicked, pickedOf, removePicked, setDrawn, sizePicked, sizeWordsPicked, takeTyping, type TargetKey, zoomPicked } from "./printouts";
 import { useToolOpen } from "./pageToolState";
 import { askOpen } from "./showSetting";
 
 /** A size's short name, for a phone's row over the page. */
-const SHORT: Record<string, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4", card: "4 × 6", square: "Square" };
+const SHORT: Record<string, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4", a3: "A3", card: "4 × 6", square: "Square" };
 import { PieceToolbar, type Drawn } from "./PieceToolbar";
 import { fontsIn, loadFont } from "../lib/fontLoad";
 import { fitTexts } from "../lib/fitText";
+import { morphInto } from "./pageMorph";
 import { pieceFont } from "../lib/pieces";
 import type { CourseDoc, PaperSize } from "../types";
 
@@ -73,8 +74,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const signSize: SignSize = useCourse(c => c.doc.style.signSize) ?? "18x12";
   const pageSize: HolePageSize = useCourse(c => c.doc.style.holePageSize) ?? "letter";
   const paper: PaperSize = useCourse(c => c.doc.style.paper);
-  const setSignSize = (v: SignSize) => { rememberBoard(v); changeDoc(d => ({ style: { ...d.style, signSize: v } })); };
-  useEffect(() => { rememberBoard(signSize); }, [signSize]);
+  const setSignSize = (v: SignSize) => changeDoc(d => ({ style: { ...d.style, signSize: v } }));
   const setPageSize = (v: HolePageSize) => changeDoc(d => ({ style: { ...d.style, holePageSize: v } }));
   const setPaper = (v: PaperSize) => changeDoc(d => ({ style: { ...d.style, paper: v } }));
   const [zoom, setZoom] = useState<number | null>(null);
@@ -110,11 +110,14 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const down = () => {
+    const down = (e: TouchEvent) => {
+      // (a side of a block of words dragged: the page changes with it, live)
+      if ((e.target as Element | null)?.closest?.("[data-side]")) return;
       const now = htmlRef.current;
       setHeld(h => h ?? now);
     };
-    const up = (e: TouchEvent) => { if (!e.touches.length) setHeld(null); };
+    // (a piece dragged: held on until the page shows where it went)
+    const up = (e: TouchEvent) => { if (!e.touches.length && !heldTill.current) setHeld(null); };
     el.addEventListener("touchstart", down, { passive: true });
     window.addEventListener("touchend", up);
     window.addEventListener("touchcancel", up);
@@ -255,8 +258,15 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // How far the painting under way is (shown over the page while it paints)
   const [painting, setPainting] = useState<number | null>(null);
   useEffect(() => onPaintProgress(setPainting), []);
+  // (drawn again as fonts come in: blocks of words wrap as wide as their letters really are)
+  const [fontsIn2, setFontsIn2] = useState(0);
+  useEffect(() => {
+    const on = () => setFontsIn2(v => v + 1);
+    document.fonts?.addEventListener?.("loadingdone", on);
+    return () => document.fonts?.removeEventListener?.("loadingdone", on);
+  }, []);
   // (the sizes as the course has them: `drawPage` reads them from it)
-  const page = useMemo(() => drawPage(doc, relief, preview, holeId), [doc, relief, preview, holeId, signSize, pageSize, painted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const page = useMemo(() => drawPage(doc, relief, preview, holeId), [doc, relief, preview, holeId, signSize, pageSize, painted, fontsIn2]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Everything on the page picked, moved and sized like in Canva, the same on the course map, a tee
   // sign, a hole page and the scorecard: a click picks (and the toolbar over it holds its
@@ -277,17 +287,36 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const [copyBoxes, setCopyBoxes] = useState<Box[]>([]);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [typing, setTyping] = useState<{ id: string; text: string; box: Box; font?: string; lines: boolean; placeholder?: string } | null>(null);
-  const drag = useRef<{ mode: "move" | "size" | "turn"; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
+  const drag = useRef<{ mode: "move" | "size" | "turn" | "side" | "pan"; pan?: { el: Element; w: number; h: number; zoom: number; k: number }; side?: "l" | "r" | "t" | "b"; bs?: BoxStart; raf?: number; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
   const elOf = (id: string) =>
     svgHost.current?.querySelector(id.startsWith("label:") ? `[data-label="${CSS.escape(id.slice(6))}"]` : `[data-el="${CSS.escape(id)}"]`) as SVGGElement | null;
   /** Its other drawings (the scorecard's second card), placed and picked with it. */
   const copiesOf = (id: string) => (id.startsWith("label:") ? [] : Array.from(svgHost.current?.querySelectorAll<SVGGElement>(`[data-pc="${CSS.escape(id)}"]`) ?? []));
   const idOf = (g: Element) => g.getAttribute("data-el") ?? g.getAttribute("data-pc");
+  /** A sign's hole picture's frame: the group the map is placed in (its corner at 0, 0), its size,
+   * and where it is in the piece (null: not a hole picture). */
+  const frameOf = (el: Element) => {
+    const pan = el.querySelector("[data-pan]"), into = pan?.parentElement;
+    if (!pan || !into) return null;
+    const [w, h] = (pan.getAttribute("data-pan") ?? "").split(",").map(Number);
+    const at = /translate(([-d.]+)[ ,]+([-d.]+))/.exec(into.getAttribute("transform") ?? "");
+    return { in: into, w: w || 0, h: h || 0, x: at ? Number(at[1]) : 0, y: at ? Number(at[2]) : 0 };
+  };
   /** A piece's box on the page: as its lettering measures (the course map's title and text), as the
    * page says it placed it, or as drawn. */
   const boxOf = (el: Element): Box => {
     const b = el.getAttribute("data-ink") ?? el.getAttribute("data-box");
     if (b) return parseBox(b);
+    // (a sign's hole picture: its frame, whatever of the zoomed map is clipped off round it)
+    const fr = frameOf(el);
+    if (fr) {
+      const m = (fr.in as unknown as SVGGraphicsElement).getScreenCTM?.(), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
+      if (m) {
+        const p = (x: number, y: number) => ({ x: (m.a * x + m.c * y + m.e - host.left) / k, y: (m.b * x + m.d * y + m.f - host.top) / k });
+        const ps = [p(0, 0), p(fr.w, 0), p(0, fr.h), p(fr.w, fr.h)], xs = ps.map(q => q.x), ys = ps.map(q => q.y);
+        return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      }
+    }
     // (as drawn, moved and sized as it is)
     const r = el.getBoundingClientRect(), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
     return { x: (r.left - host.left) / k, y: (r.top - host.top) / k, w: r.width / k, h: r.height / k };
@@ -316,16 +345,11 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // what it draws), lettering is kept inside its panels in the fonts it's set in, and the course
   // map's title and text are measured as they really draw (their boxes are guessed from how many
   // letters they have). Then Layers hears what's on the page
-  const [fontsIn2, setFontsIn2] = useState(0);
-  useEffect(() => {
-    const on = () => setFontsIn2(v => v + 1);
-    document.fonts?.addEventListener?.("loadingdone", on);
-    return () => document.fonts?.removeEventListener?.("loadingdone", on);
-  }, []);
   // (a new QR code with nowhere to go yet: "Add a link" over it, on this page only)
   const [noLink, setNoLink] = useState<Box[]>([]);
   const noLinkKey = useRef("");
-  useLayoutEffect(() => {
+  // (measured again whenever the page is drawn: also when only its zoom changed)
+  const measurePage = () => {
     const host = svgHost.current;
     if (!host) return;
     fitTexts(host);
@@ -333,7 +357,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (!editing) return;
     for (const g of Array.from(host.querySelectorAll<SVGGElement>("[data-el]"))) {
       if (g.hasAttribute("data-box") || g.querySelector(":scope > rect[data-hit]")) continue;
-      const b = g.getBBox();
+      const fr = frameOf(g), b = fr ? { x: fr.x, y: fr.y, width: fr.w, height: fr.h } : g.getBBox();
       const r = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       r.setAttribute("data-hit", "1");
       r.setAttribute("x", String(b.x)); r.setAttribute("y", String(b.y)); r.setAttribute("width", String(b.width)); r.setAttribute("height", String(b.height));
@@ -360,7 +384,25 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const qr = extrasOf(doc, t).filter(x => x.kind === "qr" && !x.url?.trim() && !x.hidden).map(x => elOf(`x:${x.id}`)).filter(Boolean).map(el => boxOf(el!));
     const key = JSON.stringify(qr);
     if (key !== noLinkKey.current) { noLinkKey.current = key; setNoLink(qr); }
-  }, [page, held, fontsIn2, editing]);
+  };
+  // A mouse's drag on the page holds it (as a finger's touches do) until the page drawn after it
+  // is ready: a drag that changed nothing lets go a moment later
+  const heldTill = useRef<{ page: unknown; timer: number } | null>(null);
+  const letGo = (from: unknown) => {
+    if (heldTill.current) clearTimeout(heldTill.current.timer);
+    heldTill.current = { page: from, timer: window.setTimeout(() => { heldTill.current = null; setHeld(null); }, 400) };
+  };
+  useLayoutEffect(() => {
+    const h = heldTill.current;
+    if (!h || h.page === page) return;
+    clearTimeout(h.timer);
+    heldTill.current = null;
+    setHeld(null);
+  }, [page]);
+  const measureRef = useRef(measurePage);
+  measureRef.current = measurePage;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(measurePage, [page, held, fontsIn2, editing]);
   // What's picked: its box (once the page is drawn and measured, above), and how it's drawn (its
   // colors and weight, whether it has lettering or a panel) for its toolbar
   useLayoutEffect(() => {
@@ -370,7 +412,12 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (!el) return setDrawnOf(undefined);
     const tx = el.querySelector("text"), pn = el.querySelector("[data-fill]") ?? (t === "map" && (designSel === "holes" || designSel === "legend") ? el.querySelector("rect:not([data-hit]):not([fill=none])") : null);
     const cs = tx ? getComputedStyle(tx) : null;
-    setDrawnOf({ text: !!tx, panel: !!pn, color: cs ? hex(cs.fill) : undefined, bold: cs ? Number(cs.fontWeight) >= 600 : undefined, fill: pn ? hex(getComputedStyle(pn).fill) : undefined });
+    // (a box of words: its letters' size and how its lines line up, as its look sets them)
+    const tb = el.querySelector("rect[data-textbox]");
+    setDrawnOf({
+      text: !!tx, panel: !!pn, color: cs ? hex(cs.fill) : undefined, bold: cs ? Number(cs.fontWeight) >= 600 : undefined, fill: pn ? hex(getComputedStyle(pn).fill) : undefined,
+      pt: Number(tb?.getAttribute("data-pt")) || undefined, align: (tb?.getAttribute("data-align") ?? undefined) as Drawn["align"], valign: (tb?.getAttribute("data-valign") ?? undefined) as Drawn["valign"]
+    });
   }, [page, designSel, editing, held, fontsIn2]);
 
   /** What's under the pointer: a label on the course map, or the smallest piece whose box takes in
@@ -488,6 +535,22 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     // (a field in the panel lets go, so keys like Delete go to what's picked on the page)
     const active = document.activeElement as HTMLElement | null;
     if (active?.matches?.("input,textarea,select")) active.blur();
+    // (a side of a block of words: its box wider, narrower, taller or shorter, the words wrapping and
+    // getting smaller to fit, live; one undo step)
+    const sideEl = (e.target as HTMLElement).closest?.("[data-side]") as HTMLElement | null;
+    if (sideEl && designSel) {
+      const el = elOf(designSel), frame = el?.querySelector("[data-textbox]");
+      if (!el) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const { W, H } = dims(), b = boxOf(el);
+      // (its box as drawn; text added that has no box yet: its words' own)
+      const bs = boxStartOf(t, designSel, frame ? { w: Number(frame.getAttribute("width")) || 0, h: Number(frame.getAttribute("height")) || 0 } : { w: b.w, h: b.h }, W, H);
+      drag.current = { mode: "side", side: sideEl.dataset.side as "l" | "r" | "t" | "b", bs, id: designSel, el, orig: "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: kRef.current, W, H, box: b, nat: b, anchor: { x: 0, y: 0 }, corner: { x: 0, y: 0 }, f: 1, dx: 0, dy: 0, lines: { x: [], y: [] } };
+      setHover(null);
+      return;
+    }
     const corner = (e.target as HTMLElement).closest?.("[data-corner]") as HTMLElement | null;
     const turn = !!(e.target as HTMLElement).closest?.("[data-turn-handle]");
     const finger = e.pointerType === "touch";
@@ -508,6 +571,9 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const b = boxOf(el), nat = placedBox(el);
     const [sx, sy] = (corner?.dataset.corner ?? "1,1").split(",").map(Number);
     const { W, H } = dims();
+    // (the page as it is until the drag ends: a painting finished meanwhile waits, a finger's
+    // touches hold it the same way)
+    if (e.pointerType !== "touch") setHeld(h => h ?? htmlRef.current);
     if (turn) {
       // (turned about its middle: the angle from the middle to the finger, from where it started)
       const hr = svgHost.current!.getBoundingClientRect(), k = kRef.current;
@@ -515,6 +581,17 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       drag.current = {
         mode: "turn", id, el, orig: el.getAttribute("style") ?? "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k, W, H, box: b, nat, corner: { x: 0, y: 0 }, anchor: { x: 0, y: 0 }, f: 1, dx: 0, dy: 0, lines: { x: [], y: [] },
         c, a0: Math.atan2(e.clientY - c.y, e.clientX - c.x), rot0: pickedOf(live, t, id)?.rot ?? 0, rot: pickedOf(live, t, id)?.rot ?? 0
+      };
+      setHover(null);
+      return;
+    }
+    // (a sign's hole picture: a drag slides the map in its frame, the frame staying put)
+    const panEl = !corner && t === "sign" && id === "map" ? el.querySelector("[data-pan]") : null;
+    if (panEl) {
+      const [pw, ph, pz] = (panEl.getAttribute("data-pan") ?? "").split(",").map(Number);
+      drag.current = {
+        mode: "pan", pan: { el: panEl, w: pw || 1, h: ph || 1, zoom: pz || 1, k: pickedOf(live, t, id)?.scale ?? 1 }, finger, id, el, orig: "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: kRef.current, W, H, box: b, nat,
+        corner: { x: 0, y: 0 }, anchor: { x: 0, y: 0 }, f: 1, dx: 0, dy: 0, lines: { x: [], y: [] }
       };
       setHover(null);
       return;
@@ -538,6 +615,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       return;
     }
     if (d.pid !== e.pointerId) return;
+    if (d.mode === "side") {
+      const across = d.side === "l" || d.side === "r";
+      const amount = (across ? e.clientX - d.cx : e.clientY - d.cy) / d.k;
+      if (d.raf) cancelAnimationFrame(d.raf);
+      d.raf = requestAnimationFrame(() => { d.raf = undefined; boxPicked(t, d.id, d.bs!, d.side!, amount, d.W, d.H, false); });
+      return;
+    }
     if (d.mode === "turn") {
       const a = Math.atan2(e.clientY - d.c!.y, e.clientX - d.c!.x);
       let r = d.rot0! + ((a - d.a0!) * 180) / Math.PI;
@@ -555,6 +639,12 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       return;
     }
     let dx = (e.clientX - d.cx) / d.k, dy = (e.clientY - d.cy) / d.k;
+    if (d.mode === "pan") {
+      d.dx = dx / d.pan!.k;
+      d.dy = dy / d.pan!.k;
+      d.pan!.el.setAttribute("transform", `translate(${d.dx} ${d.dy})`);
+      return;
+    }
     if (d.mode === "move") {
       // (snapped onto the nearest line within a few pixels, shown pink)
       const reach = (d.finger ? 4 : 6) / d.k, gx: number[] = [], gy: number[] = [];
@@ -595,11 +685,27 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const d = drag.current;
     if (!d || d.pid !== e.pointerId) return;
     drag.current = null;
+    // (let go once the page shows the change it made: the page is drawn a moment after the
+    // course changes, and meanwhile the piece stays where it was dropped)
+    letGo(page);
     setGuides({ x: [], y: [] });
+    if (d.mode === "side") {
+      // (its last size, then the drag as one undo step)
+      if (d.raf) { cancelAnimationFrame(d.raf); d.raf = undefined; }
+      const across = d.side === "l" || d.side === "r";
+      boxPicked(t, d.id, d.bs!, d.side!, (across ? e.clientX - d.cx : e.clientY - d.cy) / d.k, d.W, d.H, false);
+      useCourse.getState().commit();
+      return;
+    }
     if (d.mode === "turn") {
       setTurning(null);
       if (d.orig) d.el.setAttribute("style", d.orig); else d.el.removeAttribute("style");
       if (d.rot !== d.rot0) patchPicked(t, d.id, { rot: d.rot });
+      return;
+    }
+    if (d.mode === "pan") {
+      if (Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3) { d.pan!.el.removeAttribute("transform"); return; }
+      panPicked(t, d.id, d.dx, d.dy, d.pan!.w, d.pan!.h, d.pan!.zoom);
       return;
     }
     if (Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3) {
@@ -646,7 +752,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const el = designSel ? elOf(designSel) : null;
     if (!el || !designSel) return;
     // (a QR code's size buttons size its words, the number they show; its corners size it all)
-    if (sizeWordsPicked(t, designSel, f)) return;
+    if (sizeWordsPicked(t, designSel, f) || zoomPicked(t, designSel, f)) return;
     const b = boxOf(el), { W, H } = dims();
     sizePicked(t, designSel, f, { x: b.x + b.w / 2, y: b.y + b.h / 2 }, placedBox(el), W, H);
   };
@@ -697,13 +803,14 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     el.addEventListener("touchstart", onStart, { passive: false });
     return () => el.removeEventListener("touchstart", onStart);
   }, [editing, page]);
-  // A pinch on the picked piece (a phone) sizes it; anywhere else it zooms the page
+  // A pinch on the picked piece (a phone) sizes it (a sign's hole picture: zooms the map in its
+  // frame); anywhere else it zooms the page
   const pieceRef = useRef({ designSel, t, page });
   pieceRef.current = { designSel, t, page };
   useEffect(() => {
     const el = box.current;
     if (!el || !compact) return;
-    let pinch: { id: string; g: SVGGElement; orig: string; d: number; box: Box; nat: Box; mid: { x: number; y: number }; f: number } | null = null;
+    let pinch: { id: string; g: SVGGElement; orig: string; d: number; box: Box; nat: Box; mid: { x: number; y: number }; f: number; zoom?: boolean } | null = null;
     const spread = (tl: TouchList) => Math.hypot(tl[0].clientX - tl[1].clientX, tl[0].clientY - tl[1].clientY);
     const onStart = (ev: TouchEvent) => {
       const { designSel: id } = pieceRef.current;
@@ -725,7 +832,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       tapOut.current = null;
       tapPick.current = null;
       const dr = drag.current;
-      if (dr) { dr.el.setAttribute("transform", dr.orig); drag.current = null; setGuides({ x: [], y: [] }); }
+      if (dr) { if (dr.pan) dr.pan.el.removeAttribute("transform"); else dr.el.setAttribute("transform", dr.orig); drag.current = null; setGuides({ x: [], y: [] }); }
+      const pan = pieceRef.current.t === "sign" && id === "map" ? g.querySelector<SVGGElement>("[data-pan]") : null;
+      if (pan) {
+        const [pw, ph] = (pan.getAttribute("data-pan") ?? "").split(",").map(Number);
+        pinch = { id, g: pan, orig: "", d: Math.max(1, spread(ev.touches)), box: b, nat: b, mid: { x: (pw || 0) / 2, y: (ph || 0) / 2 }, f: 1, zoom: true };
+        return;
+      }
       pinch = { id, g, orig: g.getAttribute("transform") ?? "", d: Math.max(1, spread(ev.touches)), box: b, nat: placedBox(g), mid: { x: b.x + b.w / 2, y: b.y + b.h / 2 }, f: 1 };
     };
     const onMove = (ev: TouchEvent) => {
@@ -735,6 +848,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       const f = Math.max(0.2, Math.min(6, spread(ev.touches) / pinch.d)), A = pinch.mid;
       pinch.f = f;
       pinch.g.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${pinch.orig}`);
+      if (pinch.zoom) return;
       setSelBox({ x: A.x + (pinch.box.x - A.x) * f, y: A.y + (pinch.box.y - A.y) * f, w: pinch.box.w * f, h: pinch.box.h * f });
     };
     const onEnd = (ev: TouchEvent) => {
@@ -742,6 +856,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       ev.stopImmediatePropagation();
       const p = pinch, { t: tk, page: pg } = pieceRef.current;
       pinch = null;
+      if (p.zoom) { if (Math.abs(p.f - 1) > 0.02) zoomPicked(tk, p.id, p.f); else p.g.removeAttribute("transform"); return; }
       if (Math.abs(p.f - 1) > 0.02 && pg) sizePicked(tk, p.id, p.f, p.mid, p.nat, pg.width, pg.height / (tk === "card" ? 2 : 1));
       else p.g.setAttribute("transform", p.orig);
     };
@@ -1040,12 +1155,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
             onDoubleClick={onPageDouble}
             style={{ width: page.width * k, height: page.height * k, ...(pinchScale ? { transform: `scale(${pinchScale.s})`, transformOrigin: `${pinchScale.ox}px ${pinchScale.oy}px` } : {}) }}
           >
-            <div
-              ref={svgHost}
+            <PageSvg
+              host={svgHost}
               data-testid="design-page"
               className={`shadow-2xl bg-white ${editing || general ? (t === "map" ? "[&_[data-el]:not([data-el=map])]:cursor-pointer" : "[&_[data-el]]:cursor-pointer [&_[data-pc]]:cursor-pointer") : ""}`}
               style={{ width: page.width * k, height: page.height * k }}
-              dangerouslySetInnerHTML={{ __html: held ?? html }}
+              html={held ?? html}
+              onDrawn={() => measureRef.current()}
             />
             {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}${designSel ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
             {editing && noLink.map((b, i) => (
@@ -1073,6 +1189,17 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
                   </div>
                 )}
                 {turning !== null && <div className="absolute left-1/2 -translate-x-1/2 -top-10 glass rounded-full px-2.5 py-1 text-[12px] font-semibold text-zinc-50 tabular-nums" data-testid="page-turn-angle">{turning}°</div>}
+                {/* (a block of words: a bar in the middle of each side, to make its box wider, narrower,
+                    taller or shorter; on a phone only where the box is big enough to leave room for a finger) */}
+                {!designSel.startsWith("label:") && !typing && picked?.has.box && (["l", "r", "t", "b"] as const).filter(sd => !compact || ((sd === "l" || sd === "r") ? selBox.h * k >= 40 : selBox.w * k >= 88)).map(sd => {
+                  const across = sd === "l" || sd === "r";
+                  const at = { l: { left: 0, top: "50%" }, r: { left: "100%", top: "50%" }, t: { left: "50%", top: 0 }, b: { left: "50%", top: "100%" } }[sd];
+                  return (
+                    <div key={sd} data-side={sd} data-testid={`page-side-${sd}`} className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 touch:w-11 touch:h-11 flex items-center justify-center pointer-events-auto" style={{ ...at, cursor: across ? "ew-resize" : "ns-resize", touchAction: "none" }}>
+                      <div className={`bg-white border-2 border-orange-500 rounded-full ${across ? "w-[7px] h-4 touch:w-2.5 touch:h-6" : "w-4 h-[7px] touch:w-6 touch:h-2.5"}`} />
+                    </div>
+                  );
+                })}
                 {/* (its corners, to size it: none on what keeps its own size) */}
                 {!designSel.startsWith("label:") && !typing && picked?.has.size !== false && ["0,0", "1,0", "0,1", "1,1"].map(c => {
                   const [cx, cy] = c.split(",").map(Number);
@@ -1195,4 +1322,15 @@ function PageZoomSlider({ t, height, onSlide, onDone, onStep }: { t: number; hei
       <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-[18px] h-[18px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)]" style={{ top: 11 + (1 - t) * (height - 22) }} aria-hidden />
     </div>
   );
+}
+
+/** The page's drawing, brought up to date in place as it changes (lib: pageMorph), then measured. */
+function PageSvg({ host, html, onDrawn, ...rest }: { host: React.RefObject<HTMLDivElement>; html: string; onDrawn: () => void } & React.HTMLAttributes<HTMLDivElement>) {
+  useLayoutEffect(() => {
+    if (!host.current) return;
+    morphInto(host.current, html);
+    onDrawn();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [html]);
+  return <div ref={host} {...rest} />;
 }

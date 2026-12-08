@@ -1336,3 +1336,81 @@ test("desktop at 1600 × 1000 keeps its layout: top bar steps, side panel, tool 
   expect(Math.round(insp.x - main.x)).toBe(76);
   expect(Math.round((await page.getByTestId("hole-list").boundingBox())!.width)).toBe(52);
 });
+
+test.describe("phone: tee sign text", () => {
+  test.use(device("iPhone 13"));
+
+  test("a finger drags a side of the hole's notes to make their box taller", async ({ page }) => {
+    await oneHole(page);
+    await page.evaluate(() => (window as any).__dgStore.getState().change((d: any) => ({
+      style: { ...d.style, signSize: "a4", sign: { look: "column" } },
+      holes: d.holes.map((h: any) => ({ ...h, notes: "OB: the path left of the fairway and the creek right of the green. Drop zone by the big oak for anything OB on the left. Mando: pass the lone pine on its right. The parking lot is behind the basket. ".repeat(2) }))
+    }), false));
+    await nav(page).getByRole("button", { name: /Map/ }).tap();
+    await page.getByTestId("top-bar").getByRole("tab").filter({ hasText: "Sign" }).tap();
+    const notes = page.getByTestId("design-page").locator('[data-el="notes"]');
+    await expect(notes).toHaveCount(1);
+    // (zoomed in, so the box is big enough for its side bars)
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom in" }).tap();
+    await notes.scrollIntoViewIfNeeded();
+    const nb = (await notes.boundingBox())!;
+    await page.touchscreen.tap(nb.x + nb.width / 2, nb.y + 10);
+    await expect.poll(async () => (await editorState(page)).designSel).toBe("notes");
+    const side = page.getByTestId("page-side-b");
+    await expect(side).toBeVisible();
+    const sb = (await side.boundingBox())!;
+    await touchDrag(page, { x: sb.x + sb.width / 2, y: sb.y + sb.height / 2 }, { x: sb.x + sb.width / 2, y: sb.y + sb.height / 2 + 90 });
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.bh ?? 1).toBeGreaterThan(1.2);
+    expect((await editorState(page)).designSel).toBe("notes");
+  });
+
+  test("two fingers on a sign's hole picture zoom the map in its frame, one slides it; the frame stays put", async ({ page }) => {
+    await oneHole(page);
+    await page.evaluate(() => (window as any).__dgStore.getState().change((d: any) => ({ style: { ...d.style, signSize: "a4", sign: { look: "column" } } }), false));
+    await nav(page).getByRole("button", { name: /Map/ }).tap();
+    await page.getByTestId("top-bar").getByRole("tab").filter({ hasText: "Sign" }).tap();
+    const map = page.getByTestId("design-page").locator('[data-el="map"]');
+    await expect(map).toHaveCount(1);
+    const mb = (await map.boundingBox())!;
+    const mid = { x: mb.x + mb.width * 0.7, y: mb.y + mb.height * 0.4 };
+    await page.touchscreen.tap(mid.x, mid.y);
+    await expect.poll(async () => (await editorState(page)).designSel).toBe("map");
+    const outline = page.getByTestId("page-selection");
+    const f0 = (await outline.boundingBox())!;
+    await pinch(page, mid, 60, 150);
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.map?.zoom ?? 1).toBeGreaterThan(1.5);
+    expect((await course(page)).style.sign?.layout?.map?.scale).toBeUndefined();
+    await touchDrag(page, mid, { x: mid.x, y: mid.y + 60 });
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.map?.pan?.y ?? 0).toBeLessThan(-0.01);
+    await page.waitForTimeout(300);
+    const f1 = (await outline.boundingBox())!;
+    for (const k of ["x", "y", "width", "height"] as const) expect(Math.abs(f1[k] - f0[k])).toBeLessThan(3);
+  });
+
+  test("the hole's notes: their letters bigger, their lines justified and at the bottom of their box, from the Font tool", async ({ page }) => {
+    await oneHole(page);
+    await page.evaluate(() => (window as any).__dgStore.getState().change((d: any) => ({
+      style: { ...d.style, signSize: "a4", sign: { look: "column", layout: { notes: { bh: 2 } } } },
+      holes: d.holes.map((h: any) => ({ ...h, notes: "OB: the path left of the fairway and the creek right of the green. Mando: pass the lone pine on its right." }))
+    }), false));
+    await nav(page).getByRole("button", { name: /Map/ }).tap();
+    await page.getByTestId("top-bar").getByRole("tab").filter({ hasText: "Sign" }).tap();
+    const notes = page.getByTestId("design-page").locator('[data-el="notes"]');
+    await expect(notes).toHaveCount(1);
+    const nb = (await notes.boundingBox())!;
+    await page.touchscreen.tap(nb.x + nb.width / 2, nb.y + 4);
+    await expect.poll(async () => (await editorState(page)).designSel).toBe("notes");
+    await page.getByTestId("piece-tool-font").tap();
+    const panel = page.getByTestId("piece-panel");
+    await panel.getByRole("button", { name: "Bigger" }).tap();
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.fs ?? 1).toBeGreaterThan(1.05);
+    await expect(panel.getByTestId("piece-size")).toContainText("pt");
+    for (let i = 0; i < 3; i++) await panel.getByTestId("piece-align").tap();
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.align).toBe("justify");
+    await panel.getByTestId("piece-valign").tap();
+    await panel.getByTestId("piece-valign").tap();
+    await expect.poll(async () => (await course(page)).style.sign?.layout?.notes?.valign).toBe("bottom");
+    // (44 px to a finger)
+    expect((await panel.getByTestId("piece-valign").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  });
+});
