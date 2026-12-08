@@ -1699,6 +1699,32 @@ test("tee sign settings: one hole's own given to the holes picked (Apply to hole
   expect((await course(page)).holes[own].sign?.others).toBe("hidden");
 });
 
+test("tee signs and hole pages: the panel shows the one in view, and a change for every hole reaches a hole with its own choice", async ({ page }) => {
+  await blankCourse(page);
+  await addHole(page, { x: 300, y: 500 }, { x: 700, y: 500 });
+  await addHole(page, { x: 300, y: 700 }, { x: 700, y: 700 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "3 Map" }).click();
+  for (const [tab, key, tees] of [["Tee sign", "sign", "sign-tees"], ["Hole page", "page", "page-tees"]] as const) {
+    await page.getByRole("tab", { name: tab }).click();
+    const scope = page.getByTestId("change-scope"), pads = page.getByTestId(`${tees}-pads`);
+    await scope.getByRole("radio", { name: /^Hole \d+ only/ }).click();
+    await pads.getByRole("radio", { name: "No tees" }).click();
+    const own = async () => (await course(page)).holes.map((h: any) => h[key]?.teePads);
+    await expect.poll(own).toContain(false);
+    // Every hole: the panel still says what the one in view draws
+    await scope.getByRole("radio", { name: "Every hole" }).click();
+    await expect(pads.getByRole("radio", { name: "No tees" })).toBeChecked();
+    // and a change there reaches the hole with its own choice, in one undo step
+    await pads.getByRole("radio", { name: "All tees" }).click();
+    await expect.poll(async () => (await course(page)).holes.map((h: any) => h[key])).toEqual([undefined, undefined]);
+    await expect(pads.getByRole("radio", { name: "All tees" })).toBeChecked();
+    await page.keyboard.press("Control+z");
+    await expect.poll(own).toContain(false);
+    await expect(pads.getByRole("radio", { name: "No tees" })).toBeChecked();
+  }
+});
+
 test("a scale bar can't be sized by hand on any printout (it would measure wrong); it follows a sign's picture when that's sized", async ({ page }) => {
   await blankCourse(page);
   await addHole(page, { x: 300, y: 600 }, { x: 800, y: 600 });

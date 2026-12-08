@@ -10,9 +10,9 @@ import { RESTRICTED } from "../lib/symbols";
 import { MapLookPanel } from "./MapLookPanel";
 import { MapLines } from "./MapLines";
 import { TeePadsPick, ownTees } from "./OtherTees";
-import { TEE_FADE, activeLayout, linesOf, withLines } from "../lib/course";
+import { TEE_FADE, activeLayout, followAll, linesOf, withLines } from "../lib/course";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import type { LineSettings, MapStyle, ReliefLook, SignLook, SignSettings, SignSpot } from "../types";
+import type { LineSettings, MapStyle, ReliefLook, SignLook, SignPart, SignSettings, SignSpot } from "../types";
 import { Button, ChipPick, chipCls, Field, Fold, HelpLink, OnlyGroup, Section, Segmented, Slider, TextInput, Toggle, WholePanelOnly } from "./ui";
 import { LOOK_LABEL, TREE_LOOKS, kindsOf, regionAt, sharesOf, type TreeLookId } from "../lib/treeMix";
 import { ChangeScope, HolePageLook, OwnHoles, PrintPanel, ScorecardSettings, Sponsors } from "./PrintPanel";
@@ -164,11 +164,16 @@ function TeeSignSettings() {
   const hole = doc.holes.find(h => h.id === holeId);
   const scope = useEditor(e => e.signScope);
   const forHole = scope === "hole" && !!hole;
-  // (what shows: a hole's own over the course's, or the course's alone)
-  const eff = forHole ? signOf(doc, hole!.id) : signOf({ style: doc.style, holes: [] }, "");
+  // (what shows: the sign in view's settings, its own over the course's, whichever the changes go
+  // to; so the panel says what that sign draws)
+  const eff = hole ? signOf(doc, hole.id) : signOf({ style: doc.style, holes: [] }, "");
   const own = (forHole ? hole!.sign : doc.style.sign) ?? {};
-  const patch = (p: SignSettings, history = true) =>
-    changeDoc(d => (forHole ? { holes: d.holes.map(h => (h.id === hole!.id ? { ...h, sign: { ...h.sign, ...p } } : h)) } : { style: { ...d.style, sign: { ...d.style.sign, ...p } } }), history);
+  // (for every hole: a hole with its own choice of the setting follows too, so every sign is as the
+  // panel says; `parts`: the shown parts changed)
+  const patch = (p: SignSettings, history = true, parts: SignPart[] = []) =>
+    changeDoc(d => (forHole
+      ? { holes: d.holes.map(h => (h.id === hole!.id ? { ...h, sign: { ...h.sign, ...p } } : h)) }
+      : { style: { ...d.style, sign: { ...d.style.sign, ...p } }, holes: d.holes.map(h => { const s = followAll(h.sign, Object.keys(p), parts); return s === h.sign ? h : { ...h, sign: s }; }) }), history);
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
@@ -212,13 +217,13 @@ function TeeSignSettings() {
       {eff.others === "faded" && <Slider label="How much they show" min={0.05} max={0.9} step={0.05} value={eff.fade} onChange={v => patch({ fade: v }, false)} onDone={() => useCourse.getState().commit()} format={v => `${Math.round(v * 100)}%`} />}
       <TeePadsPick testid="sign-tees" t={{ otherTees: eff.otherTees, teePads: eff.teePads, teeColors: eff.teeColors?.length ? eff.teeColors : undefined, allLengths: eff.allLengths }} fade={eff.teeFade} lengths="Lengths for every tee" onSet={p => patch(forHole ? ownTees(p) : p)} onFade={(v, h) => patch({ teeFade: v }, h)} />
       <div data-testid="sign-parts">
-        {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } })} />)}
+        {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } }, true, [id])} />)}
       </div>
       {/* (the signs' own lines: as the course map's until one is changed here) */}
-      <PrintLines t="sign" lines={eff.lines} own={!!own.lines} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />
+      <PrintLines t="sign" lines={eff.lines} own={!!(forHole ? own.lines : eff.lines)} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />
       {spots.length > 0 && (
         <Field label="Extra panel">
-          <ChipPick label="What goes in the extra panel" testid="sign-spot" value={spots.some(o => o.id === eff.spot) ? eff.spot : "green"} onChange={v => patch({ spot: v, show: { ...own.show, courseMap: undefined } })}
+          <ChipPick label="What goes in the extra panel" testid="sign-spot" value={spots.some(o => o.id === eff.spot) ? eff.spot : "green"} onChange={v => patch({ spot: v, show: { ...own.show, courseMap: undefined } }, true, ["courseMap"])}
             options={spots.map(o => { const Icon = SPOT_ICON[o.id]; return { value: o.id, label: o.label, icon: <Icon size={13} /> }; })} />
         </Field>
       )}

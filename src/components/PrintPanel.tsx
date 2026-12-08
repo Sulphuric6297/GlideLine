@@ -7,7 +7,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Eye, EyeOff, Handshake, ImagePlus, ListTree, Plus, QrCode, Star, Trash2, Type } from "lucide-react";
 import { generateId } from "../constants";
 import { HOLE_PAGE_LOOKS } from "../lib/holePage";
-import { byNumber, holeLabel, TEE_FADE } from "../lib/course";
+import { byNumber, followAll, holeLabel, TEE_FADE } from "../lib/course";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import type { LineSettings, Sponsor } from "../types";
 import { ApplyToHoles, HoleChips } from "./ApplyToHoles";
@@ -222,11 +222,15 @@ export function HolePageLook() {
   const holeId = [designHole, active].find(id => id && doc.holes.some(h => h.id === id)) ?? doc.holes[0]?.id ?? null;
   const forHole = scope === "hole" && !!holeId;
   // (from a hole: its own page to the holes picked)
-  // (the tees the page's layout doesn't play: a hole's own over the course's)
-  const own = forHole ? doc.holes.find(h => h.id === holeId)?.page : undefined, all = doc.style.holePage;
+  // (what shows: the page in view's settings, its own over the course's, whichever the changes go
+  // to; so the panel says what that page draws)
+  const own = holeId ? doc.holes.find(h => h.id === holeId)?.page : undefined, all = doc.style.holePage;
   const teeFade = own?.teeFade ?? all?.teeFade ?? TEE_FADE;
+  // (for every hole: a hole with its own choice of the setting follows too, so every page is as the panel says)
   const setPage = (p: TeeSettings & { teeFade?: number; lines?: LineSettings }, history = true) =>
-    changeDoc(d => (forHole ? { holes: d.holes.map(h => (h.id === holeId ? { ...h, page: { ...h.page, ...p } } : h)) } : { style: { ...d.style, holePage: { ...d.style.holePage, ...p } } }), history);
+    changeDoc(d => (forHole
+      ? { holes: d.holes.map(h => (h.id === holeId ? { ...h, page: { ...h.page, ...p } } : h)) }
+      : { style: { ...d.style, holePage: { ...d.style.holePage, ...p } }, holes: d.holes.map(h => { const s = followAll(h.page, Object.keys(p)); return s === h.page ? h : { ...h, page: s }; }) }), history);
   const applyTo = (ids: string[]) => changeDoc(d => {
     const from = d.holes.find(h => h.id === holeId)?.page;
     return { holes: d.holes.map(h => (ids.includes(h.id) ? { ...h, page: from ? JSON.parse(JSON.stringify(from)) : undefined } : h)) };
@@ -240,7 +244,7 @@ export function HolePageLook() {
       </Field>
       <TeePadsPick testid="page-tees" t={{ otherTees: own?.otherTees ?? all?.otherTees, teePads: own?.teePads ?? all?.teePads, teeColors: (own?.teeColors ?? all?.teeColors)?.length ? own?.teeColors ?? all?.teeColors : undefined, allLengths: own?.allLengths ?? all?.allLengths }} fade={teeFade} lengths="Lengths for every tee" onSet={p => setPage(forHole ? ownTees(p) : p)} onFade={(v, h) => setPage({ teeFade: v }, h)} />
       {/* (the pages' own lines: as the course map's until one is changed here) */}
-      <PrintLines t="page" lines={own?.lines ?? all?.lines} own={!!(forHole ? own?.lines : all?.lines)} back={forHole ? "Lines as on every page" : "Lines as on the course map"} throwLines onLines={(l, h) => setPage({ lines: l }, h)} />
+      <PrintLines t="page" lines={own?.lines ?? all?.lines} own={!!(own?.lines ?? (forHole ? undefined : all?.lines))} back={forHole ? "Lines as on every page" : "Lines as on the course map"} throwLines onLines={(l, h) => setPage({ lines: l }, h)} />
       {forHole && doc.holes.length > 1 && <ApplyToHoles fromId={holeId!} apply={applyTo} testid="page-apply" />}
       <OwnHoles t="page" />
     </Section>

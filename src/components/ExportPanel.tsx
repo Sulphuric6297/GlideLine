@@ -14,7 +14,7 @@ import { HOLE_PAGES, renderHolePage, type HolePageSize } from "../lib/holePage";
 import { PRICE_LABELS, fmtConcrete, holeGeoJSON, holesCsv, partsCsv, partsList, priceOf, stakeOutCsv, toGPX, toGeoJSON, toKML, type PriceKey } from "../lib/exports";
 import { canvasBlob, pdfFromPages, pdfPage, pngUnder, printDpi, svgToCanvas } from "../lib/raster";
 import { courseStats, holeStats } from "../lib/holeStats";
-import { holeLabel, holeNumber, layoutsOf, mapLayoutOf } from "../lib/course";
+import { followAll, holeLabel, holeNumber, layoutsOf, mapLayoutOf } from "../lib/course";
 import { VIDEO_SIZES, VIDEO_HOLD, type VideoResolution } from "../lib/video";
 import { autoSeconds, flightClock, flyoverOf, keySeconds } from "../lib/flight";
 import { changeDoc, getDoc, useCourse, useEditor } from "../state/course";
@@ -162,15 +162,19 @@ function LayoutsPick({ picked, onPick, label, testid, forMap }: { picked: Layout
   );
 }
 
-/** Which tee pads what's made draws: the same setting as the Map step's (the course's own, for every
- * hole), so the preview shows what's made. `own`: the one layout picked, else none (each layout's tee). */
+/** Which tee pads what's made draws: the same setting as the Map step's, for every hole (a hole
+ * with its own choice follows, as in the Map step), so the preview shows what's made. What shows:
+ * the first hole's, its own over the course's. `own`: the one layout picked, else none (each layout's tee). */
 function teeChoices(kind: "map" | "sign" | "page", doc: CourseDoc, own: Layout | null): Choice[] {
-  const s = doc.style;
-  const src = kind === "map" ? s : kind === "sign" ? s.sign : s.holePage;
+  const s = doc.style, first = doc.holes[0];
+  const src = kind === "map" ? s : kind === "sign" ? { ...s.sign, ...first?.sign } : { ...s.holePage, ...first?.page };
   const t: TeeSettings = { otherTees: src?.otherTees, teePads: src?.teePads, teeColors: src?.teeColors?.length ? src.teeColors : undefined, allLengths: src?.allLengths };
   const set = (p: TeeSettings) => {
     if (kind === "map") setStyle(p);
-    else changeDoc(d => ({ style: { ...d.style, [kind === "sign" ? "sign" : "holePage"]: { ...(kind === "sign" ? d.style.sign : d.style.holePage), ...p } } }));
+    else changeDoc(d => ({
+      style: { ...d.style, [kind === "sign" ? "sign" : "holePage"]: { ...(kind === "sign" ? d.style.sign : d.style.holePage), ...p } },
+      holes: d.holes.map(h => { const k = kind === "sign" ? "sign" : "page", o = followAll(h[k], Object.keys(p)); return o === h[k] ? h : { ...h, [k]: o }; })
+    }));
   };
   const label = teeShowOptions(doc, own?.name ?? null, kind === "map").find(o => o.value === teeShowOf(t))?.label ?? "All tees";
   return [{ id: "pads", name: "Tees", value: label, control: <TeePadsControl t={t} own={own?.name ?? null} ownLevel={ownLevelOf(doc, own?.tee)} many={kind === "map"} onSet={set} lengths={kind === "map" ? "Lengths for every layout" : "Lengths for every tee"} testid={`${kind}-export`} /> }];
