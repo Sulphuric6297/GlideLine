@@ -324,6 +324,25 @@ plain("every tee color has its layout to pick; a course with one layout prints a
   plainExpect(layoutsOf(one)).toBe(one.layouts);
 });
 
+plain("a hole page's number reads on a disc colored by hand, and is marked to be centered as it draws", () => {
+  const doc = createEmptyCourse();
+  const h = newHole();
+  doc.holes.push(h);
+  doc.items.push(createTee(h.id, { x: 200, y: 500 }, "blue"), createTee(h.id, { x: 260, y: 500 }, "white"), createBasket(h.id, { x: 500, y: 500 }));
+  const number = (d: typeof doc) => /<g data-el="number"[^>]*>.*?<text[^>]*>/.exec(renderHolePage(d, h.id, "card", { contours: null, hillshade: null })!.svg)![0];
+  const white = { ...doc, activeLayout: "layout-tee-white" };
+  // (the white tee's own dark number on its white disc; marked with the disc's middle)
+  plainExpect(number(white)).toContain('fill="#1c1917"');
+  plainExpect(number(white)).toContain("data-mid=");
+  // (the disc made dark green by hand: white, where the tee's dark ink wouldn't show; blue's stays white)
+  const dark = { ...white, style: { ...doc.style, holePage: { layout: { number: { fill: "#13311d" } } } } };
+  plainExpect(number(dark)).toContain('fill="#ffffff"');
+  plainExpect(number({ ...dark, activeLayout: "layout-main" })).toContain('fill="#ffffff"');
+  // (a pale disc under the blue tee's white number: dark)
+  const pale = { ...doc, style: { ...doc.style, holePage: { layout: { number: { fill: "#fde68a" } } } } };
+  plainExpect(number(pale)).not.toContain('fill="#ffffff"');
+});
+
 plain("tees named by their layouts on the signs and hole pages; by color until that's picked", () => {
   const doc = createEmptyCourse();
   const h = newHole();

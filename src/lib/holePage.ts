@@ -3,7 +3,8 @@
 // length from each tee color, the elevation change and how long it plays, the hole notes and a
 // small elevation profile. Pages for print (Letter, A4, a 4 × 6 in card) and a square picture for
 // sharing; pure SVG, like the course map.
-import { fitAttr, capAttr } from "./fitText";
+import { fitAttr, capAttr, midAttr } from "./fitText";
+import { inkThatReads } from "./symbols";
 import { FT_PER_M } from "../constants";
 import type { CourseDoc, PinPosition, TeeLevel, Units } from "../types";
 import { activeLayout, otherTeesAs, lengthsFrom, withLines, holeBaskets, holeTees, taglineOf, throwLine } from "./course";
@@ -134,7 +135,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
   parts.push(P.wrap("band", `<rect width="${n(W)}" height="${n(headH)}" fill="${DARK}" data-fill="1"/><rect y="${n(headH - 4 * u)}" width="${n(W)}" height="${n(4 * u)}" fill="${lvl.color}"/>`));
   const r = headH * 0.34;
   const cx = m + r, cy = headH * 0.48;
-  if (!justHole) parts.push(P.wrap("number", `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(3.5 * u)}"/><text${fitAttr(r * 1.7)} x="${n(cx)}" y="${n(cy + r * 0.04)}" text-anchor="middle" dominant-baseline="central" font-family="${HEAD}" font-weight="700" font-size="${n(r * 1.2)}" fill="${lvl.ink}">${st.label}</text>`));
+  if (!justHole) parts.push(P.wrap("number", `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(3.5 * u)}"/><text${fitAttr(r * 1.7)}${midAttr(cx, cy)} x="${n(cx)}" y="${n(cy + r * 0.04)}" text-anchor="middle" dominant-baseline="central" font-family="${HEAD}" font-weight="700" font-size="${n(r * 1.2)}" fill="${inkThatReads(lvl.ink, setup.place("number")?.fill)}">${st.label}</text>`));
   const tx = cx + r + 16 * u;
   const right = W - m;
   const parSize = 34 * u;

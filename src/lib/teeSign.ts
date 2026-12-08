@@ -1,7 +1,8 @@
 // Tee signs and hole sheets: one page per hole with its number, par, the distance from each tee,
 // the hole drawn with the tee at the bottom, its elevation profile, the hole's rules, and an arrow
 // to the next tee.
-import { fitAttr, capAttr } from "./fitText";
+import { fitAttr, capAttr, midAttr } from "./fitText";
+import { inkThatReads } from "./symbols";
 import { AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS } from "../constants";
 import { fieldKindOf } from "./fields";
 import type { AreaItem, BasketItem, CourseDoc, CourseItem, LineItem, MapStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
@@ -271,7 +272,7 @@ export const renderTeeSign = (doc: CourseDoc, holeId: string, size: SignSize, op
   // Header band
   parts.push(P.wrap("band", `<rect width="${n(W)}" height="${n(header.h)}" fill="${dark}" data-fill="1"/><rect y="${n(header.h - 6 * ts)}" width="${n(W)}" height="${n(6 * ts)}" fill="${lvl.color}"/>`));
   const r = header.h * 0.36;
-  if (show("number")) parts.push(P.wrap("number", `<circle cx="${n(m + r)}" cy="${n(header.h * 0.5)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(4 * ts)}"/><text${fitAttr(r * 1.7)} x="${n(m + r)}" y="${n(header.h * 0.5 + r * 0.06)}" text-anchor="middle" dominant-baseline="central" font-family="${F}" font-weight="700" font-size="${n(r * 1.25)}" fill="${lvl.ink}">${st.label}</text>`));
+  if (show("number")) parts.push(P.wrap("number", `<circle cx="${n(m + r)}" cy="${n(header.h * 0.5)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(4 * ts)}"/><text${fitAttr(r * 1.7)}${midAttr(m + r, header.h * 0.5)} x="${n(m + r)}" y="${n(header.h * 0.5 + r * 0.06)}" text-anchor="middle" dominant-baseline="central" font-family="${F}" font-weight="700" font-size="${n(r * 1.25)}" fill="${inkThatReads(lvl.ink, sign.place("number")?.fill)}">${st.label}</text>`));
   const tx = m + 2 * r + 16 * ts;
   // The course name across the top (in its own font, the line under it below), the par under it
   // on the left, the distances on the right

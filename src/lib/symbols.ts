@@ -19,6 +19,15 @@ export const inkOn = (color: string) => {
   return Number.isNaN(lum) || lum > 0.55 ? INK : "#ffffff";
 };
 
+/** `ink` where it reads on `fill`, else dark or white, whichever does (a number's disc given a
+ * color by hand: its tee color's own ink may not show on it). No `fill`: `ink`. */
+export const inkThatReads = (ink: string, fill?: string) => {
+  if (!fill) return ink;
+  const lum = (c: string) => { const v = parseInt(c.replace("#", "").slice(0, 6), 16); return (0.3 * ((v >> 16) & 255) + 0.59 * ((v >> 8) & 255) + 0.11 * (v & 255)) / 255; };
+  const a = lum(ink), b = lum(fill);
+  return Number.isNaN(a) || Number.isNaN(b) || Math.abs(a - b) >= 0.35 ? ink : inkOn(fill);
+};
+
 // ------------------------------------------------------------------ baskets
 
 export const BASKET_MARKS: { value: BasketMark; label: string; title: string }[] = [
