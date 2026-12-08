@@ -488,6 +488,20 @@ test("the Lines tool: Line look, each tee's line set its own way, and where line
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBe(true);
   await page.getByTestId("tee-map-line").getByRole("checkbox").check();
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  // The map's Lines says where a color's line is off, and brings it back on every hole at once
+  await page.getByTestId("tee-map-line").getByRole("checkbox").uncheck();
+  await page.getByRole("button", { name: "3 Map" }).click();
+  await page.getByRole("button", { name: "Lines", exact: true }).first().click();
+  await expect(lines.getByTestId("line-off-red")).toHaveText("Off on 1 hole");
+  await expect(lines.getByTestId("line-off-blue")).toHaveCount(0);
+  if (!(await lines.getByTestId("line-settings-red").isVisible())) await lines.getByTestId("line-open-red").click();
+  await expect(lines.getByTestId("line-settings-red")).toContainText("Off on hole 1");
+  await lines.getByTestId("line-show-all-red").click();
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  await expect(lines.getByTestId("line-off-red")).toHaveCount(0);
+  // (one undo step)
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBe(true);
 });
 
 plain("Run beside it, painted: another tee's line follows its own route, then keeps a steady lane on the side it came from, never across the main line, and ends in its own arrowhead just behind the main line's", () => {
