@@ -11,7 +11,7 @@ import { activeLayout, otherTeesAs, lengthsFrom, withLines, holeBaskets, holeTee
 import { dist, rotatePoint } from "./geom";
 import { holeStats } from "./holeStats";
 import { markingsInView, northArrow, palette, scaleBar, wrapSvg, teeLevelOf } from "./mapSvg";
-import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, holeFacts, holeMap, holeOfText, obKey, type SignArt } from "./teeSign";
+import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, holeFacts, holeMap, holeOfText, obKey, type PrintMap, type SignArt } from "./teeSign";
 import { fmtDist, fmtElev } from "./units";
 import { extrasSvg, followName, piecer } from "./pieces";
 
@@ -62,6 +62,15 @@ const wrap = (text: string, max: number) => {
  * its number; every other piece left out to start with, a click away in Layers). */
 export const HOLE_PAGE_LOOKS = [{ id: "standard", label: "Everything" }, { id: "justhole", label: "Just the hole" }] as const;
 const JUST_THE_HOLE = new Set(["map", "number"]);
+
+/** What a hole's page shows on its map, its own over every page's: the other holes faded (as
+ * pages always had them) unless set, the throw lines shown, the distances and putting circle as
+ * on the course map. */
+export const pageMapOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string): PrintMap => {
+  const g = doc.style.holePage ?? {}, h = doc.holes.find(x => x.id === holeId)?.page ?? {};
+  const show = (p: "throwLine" | "distances" | "circle") => h.show?.[p] ?? g.show?.[p];
+  return { others: h.others ?? g.others ?? "faded", fade: h.fade ?? g.fade ?? 0.35, throwLines: show("throwLine") ?? true, circle: show("circle") ?? doc.style.circle, distances: show("distances") ?? doc.style.distances };
+};
 
 /** A hole's page settings: its look, and each piece's place (the hole's own over the course's;
  * just the hole leaves out what it doesn't show until it's asked for). */
@@ -116,7 +125,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
   const footH = square ? 92 * u : 146 * u;
   const box = justHole ? { x: 0, y: 0, w: W, h: H } : { x: 0, y: headH + teeH, w: W, h: H - headH - teeH - footH };
   const uid = `hp${holeId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
-  const map = holeMap(doc, holeId, { w: box.w, h: box.h }, art, 1.1 * u, uid);
+  const map = holeMap(doc, holeId, { w: box.w, h: box.h }, art, 1.1 * u, uid, pageMapOf(doc, holeId));
   const st = map.st;
   const mainTee = tees.find(t => t.id === st.teeId) ?? tees[0];
   const lvl = teeLevelOf(doc.style, mainTee?.level ?? st.level);

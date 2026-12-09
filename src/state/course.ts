@@ -180,6 +180,8 @@ type EditorStore = {
   designSel: string | null;
   /** The hole whose tee sign or hole page the Design step shows. */
   designHole: string | null;
+  /** A tee color's line opened in the picked hole's settings (the hole's glow eased off). */
+  holeLineOpen: boolean;
   /** Tee sign changes go to every hole, or to the shown hole alone. */
   signScope: "all" | "hole";
   /** The checks (problems on the course) open over the map. */
@@ -312,6 +314,7 @@ export const useEditor = create<EditorStore>()(set => ({
   designSel: null,
   signScope: "all",
   designHole: null,
+  holeLineOpen: false,
   problemsOpen: false,
   designTab: "map",
   activeHoleId: null,

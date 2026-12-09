@@ -4,11 +4,11 @@ import { areaPath, autoWalks, createAmenity, createArea, createBasket, createDro
 import { contourInterval, meander, paintedFrom, paintedLine } from "../../src/lib/forest";
 import { contoursOf, reliefExaggeration } from "../../src/lib/relief";
 import { dist, distanceToPath } from "../../src/lib/geom";
-import { BASKET_MARKS, EARTH, LINE_CREAM, PRINT_EARTH, basketMark, bestRotation, lineStyleOf, renderMapLayers, renderPoster } from "../../src/lib/mapSvg";
+import { BASKET_MARKS, EARTH, LINE_CREAM, PRINT_EARTH, basketMark, bestRotation, holeStyleOf, lineStyleOf, renderMapLayers, renderPoster } from "../../src/lib/mapSvg";
 import { holeStats } from "../../src/lib/holeStats";
 import { CIRCLE_ONE_FT } from "../../src/constants";
 import { renderScorecard, renderTeeSign } from "../../src/lib/teeSign";
-import { renderHolePage } from "../../src/lib/holePage";
+import { pageMapOf, renderHolePage } from "../../src/lib/holePage";
 import { tallGrassOf } from "../../src/lib/landscapes";
 
 /** Where the woods are painted, in Site, Trees (the 3D map's, the illustrated map drawing the same), and back to the Map step. */
@@ -265,6 +265,21 @@ plain("course map: another tee's line in its color where it plays apart from the
   plainExpect(svg).not.toContain('stroke="#eef0f2"');
 });
 
+plain("one hole's own settings: over the map's for that hole alone; a tee sign or hole page takes its lines, not its circle or other tees", () => {
+  const s = { lineLook: "painted", circle: true, lineStyles: { red: { width: 1.2 } }, holeStyles: { h1: { lineStyles: { red: { dash: "dotted" } }, lineEnd: "basket", lineBends: "plotted", circle: false, otherTees: "hidden" } } } as any;
+  const one = holeStyleOf(s, "h1");
+  plainExpect(one.lineStyles.red).toEqual({ width: 1.2, dash: "dotted" });
+  plainExpect([one.lineEnd, one.lineBends, one.circle, one.otherTees]).toEqual(["basket", "plotted", false, "hidden"]);
+  // (another hole: the map's own, the very same style)
+  plainExpect(holeStyleOf(s, "h2")).toBe(s);
+  // (a printout: the lines the hole's, the circle and other tees its own)
+  const sign = holeStyleOf(s, "h1", true);
+  plainExpect([sign.lineEnd, sign.circle, sign.otherTees]).toEqual(["basket", true, undefined]);
+  // (set back to the map's own choice: "circle", "swept", "shown" are the map's defaults spelled out)
+  const back = holeStyleOf({ ...s, lineEnd: "basket", lineBends: "plotted", otherTees: "faded", holeStyles: { h1: { lineEnd: "circle", lineBends: "swept", otherTees: "shown" } } }, "h1");
+  plainExpect([back.lineEnd, back.lineBends, back.otherTees]).toEqual([undefined, undefined, undefined]);
+});
+
 plain("line looks: Classic as maps had them, Painted and Trail; each tee color's own line; a new course Painted, an older one Classic", () => {
   const doc = sample();
   // (one layout: its main line white or cream)
@@ -512,6 +527,9 @@ test("the Lines tool: Line look, each tee's line set its own way, and where line
   await chip.click();
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBe(true);
   // One hole picked on the course map: pointed at, it's named; clicked, the panel is that hole's
+  // (in a painted look, where a hole's lines have where they end and how they bend)
+  await lines.getByTestId("line-look-painted").click();
+  await expect.poll(async () => (await course(page)).style.lineLook).toBe("painted");
   const basket = page.locator(`[data-testid=design-page] [data-hole="${hole.id}"]`).last();
   await basket.hover();
   await expect(page.getByTestId("hole-hover")).toHaveText("Hole 1");
@@ -529,6 +547,28 @@ test("the Lines tool: Line look, each tee's line set its own way, and where line
   await expect(one.getByTestId("hole-reset")).toBeEnabled();
   await one.getByTestId("hole-reset").click();
   await expect.poll(async () => (await course(page)).items.find((i: any) => i.id === redTee.id).noLine).toBeUndefined();
+  // (a color's line drawn its own way on this hole alone: kept as the hole's own, Reset puts the map's back)
+  await one.getByTestId("hole-line-open-red").click();
+  await one.getByTestId("hole-line-settings-red").getByRole("radio", { name: "Dotted" }).click();
+  await expect.poll(async () => (await course(page)).style.holeStyles?.[hole.id]?.lineStyles?.red?.dash).toBe("dotted");
+  expect((await course(page)).style.lineStyles?.red?.dash).toBeUndefined();
+  await one.getByTestId("hole-line-reset").click();
+  await expect.poll(async () => (await course(page)).style.holeStyles).toBeUndefined();
+  // (where the hole's lines end, its own; the same choice as the map's leaves nothing kept)
+  const ends = one.getByRole("group", { name: "Lines end" });
+  await ends.getByRole("radio", { name: "At the basket" }).click();
+  await expect.poll(async () => (await course(page)).style.holeStyles?.[hole.id]?.lineEnd).toBe("basket");
+  await ends.getByRole("radio", { name: "At the putting circle" }).click();
+  await expect.poll(async () => (await course(page)).style.holeStyles).toBeUndefined();
+  // (Zoom to hole: the hole never smaller, and all of it in sight; picking alone never zoomed it)
+  const line = page.locator(`[data-testid=design-page] [data-hole="${hole.id}"]`).first();
+  const before = (await line.boundingBox())!.width;
+  await one.getByTestId("hole-zoom").click();
+  await page.waitForTimeout(600);
+  const b = (await line.boundingBox())!, room = (await page.getByTestId("map-designer").boundingBox())!;
+  expect(b.width).toBeGreaterThanOrEqual(before * 0.99);
+  expect(b.x).toBeGreaterThanOrEqual(room.x);
+  expect(b.x + b.width).toBeLessThanOrEqual(room.x + room.width);
   // (Esc: back to the whole map's settings)
   await page.getByTestId("design-page").hover({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Escape");
@@ -1270,6 +1310,11 @@ test.describe("on a phone", () => {
     expect(b.y + b.height).toBeLessThanOrEqual(top);
     await bar.getByTestId("hole-line-blue").getByRole("checkbox").tap();
     await expect.poll(async () => (await tee()).noLine).toBe(true);
+    // (More: the rest, Reset hole at its foot)
+    await bar.getByTestId("hole-more").tap();
+    await expect(bar.getByTestId("hole-to-sign")).toBeVisible();
+    await bar.getByTestId("hole-reset").tap();
+    await expect.poll(async () => (await tee()).noLine).toBeUndefined();
     await bar.getByRole("button", { name: "Done" }).tap();
     await expect(bar).toHaveCount(0);
   });
@@ -1650,6 +1695,26 @@ plain("fonts are the same everywhere: the map's lettering and the headings take 
   plainExpect(sign).toContain("'Pacifico'");
   // (lettering with a width to keep inside)
   plainExpect(sign).toContain("data-fit=");
+});
+
+plain("hole pages: their map's other holes, throw lines, distances and putting circle, as pages always drew them until set, and each set for every page or one", () => {
+  const doc = sample();
+  const [h1, h2] = doc.holes;
+  const art = { contours: null, hillshade: null };
+  const page = (id = h1.id) => renderHolePage(doc, id, "letter", art)!.svg;
+  // (unset: the other holes faded, the line drawn, distances and circle as the course map has them)
+  plainExpect(pageMapOf(doc, h1.id)).toEqual({ others: "faded", fade: 0.35, throwLines: true, circle: doc.style.circle, distances: doc.style.distances });
+  const before = page();
+  doc.style.holePage = { show: { throwLine: true } };
+  plainExpect(page()).toBe(before);
+  // (Throw lines off: no line on the page)
+  doc.style.holePage = { show: { throwLine: false } };
+  plainExpect(page().length).toBeLessThan(before.length);
+  plainExpect(page()).not.toContain(`data-hole="${h1.id}"><path`);
+  // (one hole's own over every page's)
+  doc.holes = doc.holes.map(h => (h.id === h2.id ? { ...h, page: { show: { throwLine: true }, others: "hidden" } } : h));
+  plainExpect(pageMapOf(doc, h2.id)).toMatchObject({ others: "hidden", throwLines: true });
+  plainExpect(pageMapOf(doc, h1.id)).toMatchObject({ others: "faded", throwLines: false });
 });
 
 plain("hole pages: pieces placed by hand, and Just the hole (its picture across the page, its number, the rest a click away)", () => {

@@ -266,6 +266,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // text types on the page. A finger taps to pick, then drags, and pinches the picked piece to
   // size it. One undo step each. (General's sign is there to look at, not to lay out.)
   const designSel = useEditor(e => e.designSel);
+  const holeLineOpen = useEditor(e => e.holeLineOpen);
   const setEd = useEditor(e => e.set);
   const toolOpen = useToolOpen();
   const t: TargetKey = preview === "map" ? "map" : preview === "sign" ? "sign" : preview === "page" ? "page" : "card";
@@ -491,6 +492,29 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.scrollBy({ left: dx, top: dy, behavior: "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designSel, dockH]);
+  // (Zoom to hole, pressed in the hole's settings: the page zoomed about the hole, its line,
+  // tees, basket and number filling most of the room it's seen in)
+  useEffect(() => {
+    const go = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail, el = box.current, host = svgHost.current, pg = pageEl.current;
+      if (!el || !host || !pg || !id) return;
+      const parts = Array.from(host.querySelectorAll(`[data-hole="${id.replace(/"/g, "")}"],[data-label="num:${id.replace(/"/g, "")}"]`));
+      if (!parts.length) return;
+      let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+      for (const g of parts) { const b = g.getBoundingClientRect(); top = Math.min(top, b.top); bottom = Math.max(bottom, b.bottom); left = Math.min(left, b.left); right = Math.max(right, b.right); }
+      const r = el.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+      const roomTop = compact ? (only ? 0 : topInset) + 12 : 12, roomBottom = r.height - (compact ? dockH : 0) - 12, roomW = r.width - (compact ? 88 : 48);
+      const fit = Math.min(roomW / Math.max(1, right - left), (roomBottom - roomTop) / Math.max(1, bottom - top)) * 0.7;
+      // (never smaller: a hole already filling the room is only brought to its middle)
+      const next = Math.min(6, kRef.current * Math.max(1, fit));
+      const fx = ((left + right) / 2 - pr.left) / pr.width, fy = ((top + bottom) / 2 - pr.top) / pr.height;
+      anchor.current = { fx, fy, vx: (compact ? r.width - 64 : r.width) / 2, vy: (roomTop + roomBottom) / 2 };
+      glide.current = { k: kNow.current, fx, fy };
+      setZoom(next);
+    };
+    window.addEventListener("dg-zoom-hole", go);
+    return () => window.removeEventListener("dg-zoom-hole", go);
+  }, [compact, dockH, only, topInset]);
   const tapOut = useRef<{ pid: number; x: number; y: number } | null>(null);
   // (a finger picks a piece with a tap, when it lifts without moving: a drag across a piece not
   // picked scrolls the page, as on any phone)
@@ -1012,7 +1036,9 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const holeLit = [
     `${P} [data-hole]{cursor:pointer}`,
     holeOn && `${P} [data-hole]:not([data-hole="${holeOn}"]),${P} [data-label^="num:"]:not([data-label="num:${holeOn}"]),${P} [data-label^="dist:"]:not([data-label="dist:${holeOn}"]){opacity:.42;transition:opacity .2s}`,
-    holeOn && `${P} [data-hole="${holeOn}"]{filter:drop-shadow(0 0 1.5px #f97316) drop-shadow(0 0 2.5px #f97316) drop-shadow(0 0 9px rgba(249,115,22,.9))}`,
+    holeOn && (holeLineOpen
+      ? `${P} [data-hole="${holeOn}"]{filter:drop-shadow(0 0 1px rgba(249,115,22,.85))}`
+      : `${P} [data-hole="${holeOn}"]{filter:drop-shadow(0 0 1.5px #f97316) drop-shadow(0 0 2.5px #f97316) drop-shadow(0 0 9px rgba(249,115,22,.9))}`),
     holeOver && `${P} [data-hole="${holeOver}"]{filter:drop-shadow(0 0 1.5px rgba(56,189,248,.95)) drop-shadow(0 0 2.5px rgba(56,189,248,.95)) drop-shadow(0 0 8px rgba(56,189,248,.8))}`
   ].filter(Boolean).join("");
   const toolbar = editing && designSel && selBox && !typing ? (

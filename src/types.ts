@@ -499,7 +499,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings };
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -682,6 +682,13 @@ export interface Sponsor {
 export interface HolePageSettings {
   /** The usual page, or the hole's picture across the whole page with its number (unset: usual). */
   look?: "standard" | "justhole";
+  /** The other holes on the page's map: faded (unset), left out, or as clear as its own. */
+  others?: "faded" | "hidden" | "shown";
+  /** How much the other holes show when faded (0..1; unset 0.35). */
+  fade?: number;
+  /** Parts of the page's map shown or left out (unset: the throw lines shown, the distances and
+   * putting circle as on the course map). */
+  show?: Partial<Record<"throwLine" | "distances" | "circle", boolean>>;
   /** The tees its layout doesn't play: as clear as its own (unset), faded, or left out. */
   otherTees?: OtherTees;
   /** How much they show when faded (0..1; unset 0.35). */
@@ -802,6 +809,17 @@ export interface PageImage {
 }
 
 /** A tee color's throw line on the course map, as set by hand (unset: the line look's own). */
+/** A hole's own settings on the course map: each unset one is the map's. */
+export type HoleMapStyle = {
+  /** Each tee color's line on this hole, over the map's own for that color. */
+  lineStyles?: Partial<Record<TeeLevel, LineStyle>>;
+  lineEnd?: "circle" | "basket";
+  lineBends?: "swept" | "plotted";
+  /** Its putting circle drawn or not. */
+  circle?: boolean;
+  /** Its other tees: shown, faded or left off. */
+  otherTees?: "shown" | "faded" | "hidden";
+};
 export interface LineStyle {
   color?: string;
   dash?: "solid" | "dashed" | "dotted";
@@ -833,6 +851,8 @@ export interface MapStyle {
   mapLayout?: string;
   /** Each tee color's line as set by hand, over the line look's own. */
   lineStyles?: Partial<Record<TeeLevel, LineStyle>>;
+  /** One hole's own settings on the course map, over the map's (by the hole's id). */
+  holeStyles?: Record<string, HoleMapStyle>;
   /** Where another tee's line meets the main one: it joins it (unset) or runs alongside it. */
   linesMeet?: "alongside";
   /** Every throw line's width, times the line look's own (unset: 1). */

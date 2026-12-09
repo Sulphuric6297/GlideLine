@@ -216,8 +216,15 @@ export const holeOfText = (doc: CourseDoc, label: string, stats: { holeId: strin
  * fairways, tees, baskets, mandos and drop zones gone; a basket it shares stays, as its own). */
 export const signMapDoc = (doc: CourseDoc, holeId: string): CourseDoc => {
   const sign = signOf(doc, holeId);
-  const style = { ...doc.style, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances") };
-  if (sign.others !== "hidden") return { ...doc, style };
+  return printMapDoc(doc, holeId, { others: sign.others, fade: sign.fade, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances") });
+};
+/** What a printout's hole map shows: the other holes (faded, left out or as clear as its own), the
+ * throw lines, putting circle and distances. */
+export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean };
+/** The course as a printout's hole map draws it: its other holes left out where it says so. */
+export const printMapDoc = (doc: CourseDoc, holeId: string, m: PrintMap): CourseDoc => {
+  const style = { ...doc.style, throwLines: m.throwLines, circle: m.circle, distances: m.distances };
+  if (m.others !== "hidden") return { ...doc, style };
   const items = doc.items.flatMap((i): CourseItem[] => {
     if (i.type === "basket") {
       const holes = [i.holeId, ...(i.alsoHoles ?? [])];
@@ -317,7 +324,7 @@ export const renderTeeSign = (doc: CourseDoc, holeId: string, size: SignSize, op
   const view: MapView = { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
   const md = signMapDoc(doc, holeId);
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, layout));
-  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: ts * 0.75, fontFamily: st0.font, canopy: opts.canopy }, `ts${st.label}`);
+  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: ts * 0.75, fontFamily: st0.font, canopy: opts.canopy, ownHoles: "lines" }, `ts${st.label}`);
   at = parts.length;
   parts.push(`<clipPath id="sign-clip"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(8 * ts)}"/></clipPath>`);
   parts.push(`<g clip-path="url(#sign-clip)"><g transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`);
@@ -509,7 +516,7 @@ export const wrap = (text: string, max: number) => {
 };
 
 /** The hole drawn into a box with the tee at the bottom (for signs and hole pages). */
-export const holeMap = (doc: CourseDoc, holeId: string, box: { w: number; h: number }, opts: SignArt, ts: number, uid: string, asSign = false) => {
+export const holeMap = (doc: CourseDoc, holeId: string, box: { w: number; h: number }, opts: SignArt, ts: number, uid: string, asSign: boolean | PrintMap = false) => {
   const hole = doc.holes.find(h => h.id === holeId)!;
   const stats = doc.holes.map(h => holeStats(doc, h, activeLayout(doc)));
   const st = stats.find(s => s.holeId === holeId)!;
@@ -526,10 +533,11 @@ export const holeMap = (doc: CourseDoc, holeId: string, box: { w: number; h: num
   const view: MapView = { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
   // On a sign: as its settings say (the other holes faded, left out or shown; the line, circle and
   // distance); else the hole's own line shows, faintly, even when the course map leaves lines out
-  const sign = asSign ? signOf(doc, holeId) : null;
-  const md = sign ? signMapDoc(doc, holeId) : { ...doc, style: { ...doc.style, throwLines: true, circle: doc.style.circle } };
+  // (a hole page: as its own settings say)
+  const sign = asSign === true ? signOf(doc, holeId) : null, page = typeof asSign === "object" ? asSign : null;
+  const md = sign ? signMapDoc(doc, holeId) : page ? printMapDoc(doc, holeId, page) : { ...doc, style: { ...doc.style, throwLines: true, circle: doc.style.circle } };
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, activeLayout(doc)));
-  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign ? (sign.others === "shown" ? 1 : sign.fade) : undefined, textScale: ts, fontFamily: doc.style.font, canopy: opts.canopy }, uid);
+  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign ? (sign.others === "shown" ? 1 : sign.fade) : page ? (page.others === "shown" ? 1 : page.fade) : undefined, textScale: ts, fontFamily: doc.style.font, canopy: opts.canopy, ownHoles: "lines" }, uid);
   return { ...map, rotation, scale, st, stats, view };
 };
 
@@ -591,7 +599,7 @@ export const greenView = (doc: CourseDoc, holeId: string, map: ReturnType<typeof
   const view: MapView = { cx: end.x, cy: end.y, rotation: map.rotation, scale: Math.min(box.w, box.h) / 110, width: box.w, height: box.h };
   const md = signMapDoc(doc, holeId);
   const mstats = md.holes.length === doc.holes.length ? map.stats : md.holes.map(h => holeStats(md, h, activeLayout(doc)));
-  const g = renderMapLayers(md, view, { stats: mstats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: 1.3 * u, fontFamily: sty.font, canopy: opts.canopy }, `gr${holeId.slice(-4)}`);
+  const g = renderMapLayers(md, view, { stats: mstats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: 1.3 * u, fontFamily: sty.font, canopy: opts.canopy, ownHoles: "lines" }, `gr${holeId.slice(-4)}`);
   const clip = `green${holeId.slice(-4)}`;
   return `<g data-part="green"><clipPath id="${clip}"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(10 * u)}"/></clipPath><g clip-path="url(#${clip})"><g transform="translate(${n(box.x)} ${n(box.y)})">${g.svg}</g></g><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(10 * u)}" fill="none" stroke="${edge}" stroke-opacity="0.35" stroke-width="${n(1.2 * u)}"/></g>`;
 };
