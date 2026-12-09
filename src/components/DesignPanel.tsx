@@ -3,6 +3,7 @@ import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, Rota
 import { ApplyToHoles } from "./ApplyToHoles";
 import { bestRotation } from "../lib/mapSvg";
 import { BasketPick } from "./BasketPick";
+import { PrintLook } from "./PrintLook";
 import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
@@ -141,14 +142,17 @@ export function TreeKinds({ s, onStyle = setStyle, bare = false }: { s: MapStyle
 export const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.round(Math.abs(x) * 100)}%`;
 
 /** The picture's tone: brightness, contrast, color, how painted, the hills (in the Light part). */
-export function FineTuning({ s }: { s: MapStyle }) {
+export function FineTuning({ s, set = setStyle, base }: { s: MapStyle; set?: (p: Partial<MapStyle>, history?: boolean) => void; base?: MapStyle }) {
+  // (a tee sign's or hole page's own: changed where it differs from what it follows, Reset follows it again)
+  const TONE = ["light", "contrast", "colorStrength", "paint"] as const;
+  const toned = base ? TONE.some(k => s[k] !== base[k]) : TONE.some(k => s[k] !== undefined);
   return (
     // (its Reset once something's changed, as every other part's)
-    <Section title="Tone" testid="light-shadow" right={s.light !== undefined || s.contrast !== undefined || s.colorStrength !== undefined || s.paint !== undefined ? <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => setStyle({ light: undefined, contrast: undefined, colorStrength: undefined, paint: undefined })}><RotateCcw size={12} /> Reset</button> : undefined}>
-      <StyleSlider k="light" value={s.light ?? 0} label="Brightness" min={-0.3} max={0.3} step={0.02} format={signed} />
-      <StyleSlider k="contrast" value={s.contrast ?? 0} label="Contrast" min={-0.3} max={0.4} step={0.02} format={signed} />
-      <StyleSlider k="colorStrength" value={s.colorStrength ?? 1} label="Color strength" min={0.3} max={1.4} step={0.05} format={x => `${Math.round(x * 100)}%`} />
-      <StyleSlider k="paint" value={s.paint ?? 0.8} label="Painted look" min={0} max={1} step={0.05} format={x => (x < 0.25 ? "Smooth" : x < 0.7 ? "Soft bands" : "Painted bands")} />
+    <Section title="Tone" testid="light-shadow" right={toned ? <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => set(base ? { light: base.light, contrast: base.contrast, colorStrength: base.colorStrength, paint: base.paint } : { light: undefined, contrast: undefined, colorStrength: undefined, paint: undefined })}><RotateCcw size={12} /> Reset</button> : undefined}>
+      <StyleSlider k="light" onStyle={set} value={s.light ?? 0} label="Brightness" min={-0.3} max={0.3} step={0.02} format={signed} />
+      <StyleSlider k="contrast" onStyle={set} value={s.contrast ?? 0} label="Contrast" min={-0.3} max={0.4} step={0.02} format={signed} />
+      <StyleSlider k="colorStrength" onStyle={set} value={s.colorStrength ?? 1} label="Color strength" min={0.3} max={1.4} step={0.05} format={x => `${Math.round(x * 100)}%`} />
+      <StyleSlider k="paint" onStyle={set} value={s.paint ?? 0.8} label="Painted look" min={0} max={1} step={0.05} format={x => (x < 0.25 ? "Smooth" : x < 0.7 ? "Soft bands" : "Painted bands")} />
     </Section>
   );
 }
@@ -179,7 +183,7 @@ function TeeSignSettings() {
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
-  const resetting = !!sg && (sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
+  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
   const reset = forHole
     ? null
     : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
@@ -417,8 +421,8 @@ export function DesignPanel() {
         </>
       )}
       {tab === "map" && (sel?.startsWith("hole:") && whole ? <HolePanel holeId={sel.slice(5)} /> : whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
-      {tab === "sign" && <PrintPanel t="sign" top={<TeeSignSettings />}>{toGeneral}</PrintPanel>}
-      {tab === "page" && <PrintPanel t="page" top={<HolePageLook />}>{toGeneral}</PrintPanel>}
+      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
       {tab === "scorecard" && <PrintPanel t="card" top={<ScorecardSettings />}>{toGeneral}</PrintPanel>}
       <WholePanelOnly>
         <div className="px-4 py-3">

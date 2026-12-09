@@ -203,6 +203,40 @@ test("light and shadow: the sun, shadows and brightness repaint the Forest map, 
   await expect(panel.getByRole("button", { name: "Reset" })).toHaveCount(0);
 });
 
+test("tee signs and hole pages: their own map style", async ({ page }) => {
+  await blankCourse(page);
+  await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "3 Map" }).click();
+  // The tee sign: its own light, the course map's as it was
+  await page.getByRole("tab", { name: "Tee sign" }).click();
+  const look = page.getByTestId("sign-map-style");
+  await expect(look.getByTestId("look-reset-all")).toHaveCount(0);
+  await look.getByTestId("part-light").click();
+  await look.getByRole("radiogroup", { name: "Light" }).getByRole("radio").nth(1).click();
+  await expect.poll(async () => (await course(page)).style.sign?.style?.lightMode).toBeTruthy();
+  expect((await course(page)).style.lightMode).toBeUndefined();
+  await expect(look.getByTestId("look-part-light").getByLabel("Changed")).toBeVisible();
+  // (the part's Reset follows the course map again; nothing of the sign's own left)
+  await look.getByTestId("part-reset").click();
+  await expect.poll(async () => (await course(page)).style.sign?.style).toBeUndefined();
+  // (a part's own look is kept alone: the other parts still follow the course map)
+  await look.getByTestId("part-trees").click();
+  await look.getByRole("radiogroup", { name: "Trees" }).getByRole("radio").nth(1).click();
+  await expect.poll(async () => Object.keys((await course(page)).style.sign?.style?.lookParts ?? {})).toEqual(["trees"]);
+  await look.getByTestId("part-reset").click();
+  await expect.poll(async () => (await course(page)).style.sign?.style).toBeUndefined();
+  // The hole pages: another map style, theirs alone; As on the course map puts it back
+  await page.getByRole("tab", { name: "Hole page" }).click();
+  const pageLook = page.getByTestId("page-map-style");
+  const mapLook = (await course(page)).style.mapLook;
+  await pageLook.getByTestId("map-style-storybook").click();
+  await expect.poll(async () => (await course(page)).style.holePage?.style?.mapLook).toBe("storybook");
+  expect((await course(page)).style.mapLook).toBe(mapLook);
+  await pageLook.getByTestId("look-reset-all").click();
+  await expect.poll(async () => (await course(page)).style.holePage?.style).toBeUndefined();
+});
+
 test("picking a basket mark and size, for each kind of map", async ({ page }) => {
   await blankCourse(page);
   await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });

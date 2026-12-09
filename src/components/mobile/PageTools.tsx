@@ -29,8 +29,8 @@ const LAYERS: Tool = { id: "print-layers", label: "Layers", icon: ListTree };
 const TOOLS: Record<Tab, Tool[]> = {
   general: [{ id: "card-style", label: "Lettering and colors", icon: Palette }, { id: "markings", label: "Marks", icon: Flag }, { id: "print-sponsors", label: "Sponsors", icon: Handshake }],
   map: [{ id: "map-style", label: "Style", icon: Palette }, { id: "drawn-on-map", label: "Lines", icon: PenLine }, { id: "amenity-marks", label: "Marks", icon: MapPin }, { id: "fold-title", label: "Lettering", icon: Type }, { id: "fold-paper", label: "Paper", icon: FileText }, ADD, LAYERS],
-  sign: [{ id: "sign-settings", label: "Sign", icon: Signpost }, ADD, LAYERS],
-  page: [{ id: "page-settings", label: "Page", icon: BookOpen }, ADD, LAYERS],
+  sign: [{ id: "sign-settings", label: "Sign", icon: Signpost }, { id: "sign-map-style", label: "Map style", icon: Palette }, ADD, LAYERS],
+  page: [{ id: "page-settings", label: "Page", icon: BookOpen }, { id: "page-map-style", label: "Map style", icon: Palette }, ADD, LAYERS],
   scorecard: [{ id: "card-settings", label: "Card", icon: Table2 }, ADD, LAYERS]
 };
 

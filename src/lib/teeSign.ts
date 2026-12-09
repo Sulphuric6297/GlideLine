@@ -5,7 +5,7 @@ import { fitAttr, capAttr, midAttr } from "./fitText";
 import { inkThatReads } from "./symbols";
 import { AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS } from "../constants";
 import { fieldKindOf } from "./fields";
-import type { AreaItem, BasketItem, BasketMark, CourseDoc, CourseItem, LineItem, MapStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
+import type { AreaItem, BasketItem, BasketMark, CourseDoc, CourseItem, LineItem, MapStyle, OwnStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
 import { renderFieldGuide, renderOpenView, renderTrailhead } from "./signLooks";
 import { activeLayout, otherTeesAs, lengthsFrom, TEE_FADE, withLines, belongsTo, fairwayOutline, holeBaskets, holeTees, linePath, obFor, obPieces, throwLine, taglineOf, titleFontOf } from "./course";
 import { boundsOf, dist, distanceToPath, pathLength, pointAlong, pointInPolygon, rotatePoint, smoothPath } from "./geom";
@@ -15,6 +15,7 @@ import type { CanopyGrid } from "./forest";
 import type { Contours } from "./relief";
 import { profileAlong } from "./terrainGrid";
 import { fmtDist, fmtElev } from "./units";
+import { hillsOf, withOwnStyle } from "./ownStyle";
 import { extrasSvg, followName, piecer, type HoleFacts } from "./pieces";
 
 export type SignSize = "18x12" | "12x18" | "18x24" | "letter" | "a4";
@@ -177,6 +178,8 @@ export const signOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string) 
     /** How its map draws the baskets: the hole's, else every sign's, else the course map's. */
     basketMark: (h.basketMark ?? g.basketMark ?? doc.style.basketMark ?? "basket") as BasketMark,
     basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1,
+    /** Its own map style: the hole's over every sign's, over the course map's. */
+    style: (g.style || h.style ? { ...g.style, ...h.style } : undefined) as OwnStyle | undefined,
     show,
     // (the small course map is gone from signs, too rough to be of use: the green in its place)
     spot: (() => { const s = h.spot ?? g.spot ?? ((h.show?.courseMap ?? g.show?.courseMap) === false ? "none" : "green"); return (s === "courseMap" ? "green" : s) as SignSpot; })(),
@@ -219,14 +222,14 @@ export const holeOfText = (doc: CourseDoc, label: string, stats: { holeId: strin
  * fairways, tees, baskets, mandos and drop zones gone; a basket it shares stays, as its own). */
 export const signMapDoc = (doc: CourseDoc, holeId: string): CourseDoc => {
   const sign = signOf(doc, holeId);
-  return printMapDoc(doc, holeId, { others: sign.others, fade: sign.fade, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances"), basketMark: sign.basketMark, basketSize: sign.basketSize });
+  return printMapDoc(doc, holeId, { others: sign.others, fade: sign.fade, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances"), basketMark: sign.basketMark, basketSize: sign.basketSize, style: sign.style });
 };
 /** What a printout's hole map shows: the other holes (faded, left out or as clear as its own), the
  * throw lines, putting circle and distances. */
-export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean; basketMark: BasketMark; basketSize: number };
+export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean; basketMark: BasketMark; basketSize: number; style?: OwnStyle };
 /** The course as a printout's hole map draws it: its other holes left out where it says so. */
 export const printMapDoc = (doc: CourseDoc, holeId: string, m: PrintMap): CourseDoc => {
-  const style = { ...doc.style, throwLines: m.throwLines, circle: m.circle, distances: m.distances, basketMark: m.basketMark, basketSize: m.basketSize === 1 ? undefined : m.basketSize };
+  const style = { ...withOwnStyle(doc.style, m.style), throwLines: m.throwLines, circle: m.circle, distances: m.distances, basketMark: m.basketMark, basketSize: m.basketSize === 1 ? undefined : m.basketSize };
   if (m.others !== "hidden") return { ...doc, style };
   const items = doc.items.flatMap((i): CourseItem[] => {
     if (i.type === "basket") {
@@ -327,7 +330,7 @@ export const renderTeeSign = (doc: CourseDoc, holeId: string, size: SignSize, op
   const view: MapView = { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
   const md = signMapDoc(doc, holeId);
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, layout));
-  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: ts * 0.75, fontFamily: st0.font, canopy: opts.canopy, ownHoles: "lines" }, `ts${st.label}`);
+  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: hillsOf(md, doc, opts.hillshade), focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: ts * 0.75, fontFamily: st0.font, canopy: opts.canopy, ownHoles: "lines" }, `ts${st.label}`);
   at = parts.length;
   parts.push(`<clipPath id="sign-clip"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(8 * ts)}"/></clipPath>`);
   parts.push(`<g clip-path="url(#sign-clip)"><g transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`);
@@ -540,7 +543,7 @@ export const holeMap = (doc: CourseDoc, holeId: string, box: { w: number; h: num
   const sign = asSign === true ? signOf(doc, holeId) : null, page = typeof asSign === "object" ? asSign : null;
   const md = sign ? signMapDoc(doc, holeId) : page ? printMapDoc(doc, holeId, page) : { ...doc, style: { ...doc.style, throwLines: true, circle: doc.style.circle } };
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, activeLayout(doc)));
-  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign ? (sign.others === "shown" ? 1 : sign.fade) : page ? (page.others === "shown" ? 1 : page.fade) : undefined, textScale: ts, fontFamily: doc.style.font, canopy: opts.canopy, ownHoles: "lines" }, uid);
+  const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: hillsOf(md, doc, opts.hillshade), focusHole: holeId, fade: sign ? (sign.others === "shown" ? 1 : sign.fade) : page ? (page.others === "shown" ? 1 : page.fade) : undefined, textScale: ts, fontFamily: doc.style.font, canopy: opts.canopy, ownHoles: "lines" }, uid);
   return { ...map, rotation, scale, st, stats, view };
 };
 
@@ -602,7 +605,7 @@ export const greenView = (doc: CourseDoc, holeId: string, map: ReturnType<typeof
   const view: MapView = { cx: end.x, cy: end.y, rotation: map.rotation, scale: Math.min(box.w, box.h) / 110, width: box.w, height: box.h };
   const md = signMapDoc(doc, holeId);
   const mstats = md.holes.length === doc.holes.length ? map.stats : md.holes.map(h => holeStats(md, h, activeLayout(doc)));
-  const g = renderMapLayers(md, view, { stats: mstats, contours: opts.contours, hillshade: opts.hillshade, focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: 1.3 * u, fontFamily: sty.font, canopy: opts.canopy, ownHoles: "lines" }, `gr${holeId.slice(-4)}`);
+  const g = renderMapLayers(md, view, { stats: mstats, contours: opts.contours, hillshade: hillsOf(md, doc, opts.hillshade), focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: 1.3 * u, fontFamily: sty.font, canopy: opts.canopy, ownHoles: "lines" }, `gr${holeId.slice(-4)}`);
   const clip = `green${holeId.slice(-4)}`;
   return `<g data-part="green"><clipPath id="${clip}"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(10 * u)}"/></clipPath><g clip-path="url(#${clip})"><g transform="translate(${n(box.x)} ${n(box.y)})">${g.svg}</g></g><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(10 * u)}" fill="none" stroke="${edge}" stroke-opacity="0.35" stroke-width="${n(1.2 * u)}"/></g>`;
 };
@@ -727,7 +730,7 @@ const renderWideSign = (doc: CourseDoc, holeId: string, size: SignSize, opts: Si
     at = parts.length;
     label(`${P.head("elevation", "ELEVATION")} ${fmtElev(st.elevationChange, doc.units).toUpperCase()}`, y);
     parts.push(`<text${fitAttr(cw * 0.45)} x="${n(col.w - mx)}" y="${n(y)}" text-anchor="end" font-family="${card.head}" font-weight="600" font-size="${n(10.5 * u)}" letter-spacing="${n(1 * u)}" fill="${soft}">${esc([P.word("elevation", "plays", "PLAYS LIKE").trim(), big(st.playsLike)].filter(Boolean).join(" "))}</text>`);
-    parts.push(elevationProfile(doc, st.line, { x: mx, y: y + 8 * u, w: cw, h: 40 * u }, { fill: sty.fairway, stroke: card.ink, tee: lvl.color, basket: sty.basket, width: 1.6 * u }));
+    parts.push(elevationProfile(doc, st.line, { x: mx, y: y + 8 * u, w: cw, h: 40 * u }, { fill: withOwnStyle(sty, sign.style).fairway, stroke: card.ink, tee: lvl.color, basket: sty.basket, width: 1.6 * u }));
     y += 66 * u;
     rule(y);
     y += 22 * u;

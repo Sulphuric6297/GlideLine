@@ -499,7 +499,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize">;
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -701,6 +701,8 @@ export interface HolePageSettings {
   allLengths?: boolean;
   /** The pages' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** Its own map style over the course map's (trees, light, elevation and the rest; unset: the course map's). */
+  style?: OwnStyle;
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;
@@ -709,6 +711,11 @@ export interface HolePageSettings {
 }
 /** The tees a layout doesn't play, on a printout: as clear as its own, faded, or left out. */
 export type OtherTees = "shown" | "faded" | "hidden";
+/** A printout's own map style: each field set here over the course map's (null: left unset there). */
+export type OwnStyle = { [K in Exclude<keyof MapStyle, "lookParts">]?: MapStyle[K] | null } & {
+  /** Each part's own look, part by part (null: the style's own here, where the course map's has one). */
+  lookParts?: { [P in keyof NonNullable<MapStyle["lookParts"]>]?: NonNullable<MapStyle["lookParts"]>[P] | null } | null;
+};
 /** How throw lines are drawn (the course map's, or a tee sign's or hole page's own: all of them
  * together, each unset as it starts). */
 export type LineSettings = Pick<MapStyle, "lineLook" | "lineStyles" | "linesMeet" | "lineWeight" | "arrowLook" | "arrowSize" | "lineEnd" | "lineBends">;
@@ -729,6 +736,8 @@ export interface SignSettings {
   allLengths?: boolean;
   /** The signs' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** Its own map style over the course map's (trees, light, elevation and the rest; unset: the course map's). */
+  style?: OwnStyle;
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;

@@ -2,7 +2,7 @@
 // (its trees, grass, fairways, paths and roads, water and light), each choice shown as a picture.
 // A part changed shows a dot, and the style card says "Changed"; each part goes back to its style's
 // own in one click. Each part's colors are the course's own: kept when the style changes.
-import { useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, RotateCcw } from "lucide-react";
 import { defaultStyle } from "../lib/course";
 import { COLOR_PICKS, tallGrassOf, treeMixOf } from "../lib/landscapes";
@@ -10,7 +10,8 @@ import { LIGHT_MODES, LOOK_THEMES, PART_CHOICES, compassName, latitudeOf, lightO
 import { changeDoc, useCourse } from "../state/course";
 import { brushOnly } from "../lib/brushSpots";
 import type { MapStyle, PathTier } from "../types";
-import { ELEVATION_LOOKS, FineTuning, setStyle } from "./DesignPanel";
+import { ELEVATION_LOOKS, FineTuning, setStyle as setCourseStyle } from "./DesignPanel";
+import { sameValue } from "../lib/ownStyle";
 import { HelpLink, Slider, Toggle, useKeepInPlace } from "./ui";
 import { ColorInput } from "./ColorSwatches";
 import { HoleChips } from "./ApplyToHoles";
@@ -35,6 +36,7 @@ export function SunFromSlider({ s, live, value, put }: { s: MapStyle; live?: boo
   const lat = latitudeOf(site);
   const { mid, half } = sunArc(lat);
   const bearing = value ?? sunFromOf(s, lat);
+  const setStyle = useLookSet();
   const set = (b: number, history = true) => (put ? put(b, history) : setStyle({ sunFrom: b }, history));
   const off = ((bearing - mid + 540) % 360) - 180;
   const [v, setV] = useState(off);
@@ -53,6 +55,7 @@ const DEFAULT_ORDER: PathTier[] = ["dirt", "gravel", "walkway", "road"];
 
 /** How paths and roads stack where they cross: top of the list is drawn on top. */
 function PathOrder({ s }: { s: MapStyle }) {
+  const setStyle = useLookSet();
   const order = s.pathOrder?.length === 4 ? s.pathOrder : DEFAULT_ORDER;
   const top = [...order].reverse();
   const move = (t: PathTier, by: number) => {
@@ -93,6 +96,19 @@ const COLOR_FIELD = { trees: "trees", grass: "rough", fairway: "fairway", paths:
 const COLOR_LABEL: Record<LookPart, string> = { trees: "Trees", grass: "Grass", fairway: "Fairway", paths: "Paths", water: "Water" };
 const commit = () => useCourse.getState().commit();
 
+/** Which map the panel sets: the course map's style (none given), or a tee sign's or hole page's
+ * own over what it follows (`base`): a part changed is one that differs from it, its Reset follows
+ * it again, and `back` names going back to it. */
+export type LookTargetT = { s: MapStyle; base: MapStyle; set: (p: Partial<MapStyle>, history?: boolean) => void; back: string };
+export const LookTarget = createContext<LookTargetT | null>(null);
+const useLookSet = () => useContext(LookTarget)?.set ?? setCourseStyle;
+/** Each part's own fields in the style (besides its look in lookParts). */
+const PART_KEYS: Record<Part, (keyof MapStyle)[]> = {
+  trees: ["trees", "treeMix", "conifers", "autumnVivid", "treeKinds", "treeCover", "forest"], grass: ["rough", "tallGrass"], fairway: ["fairway"],
+  paths: ["path", "pathOrder"], water: ["water"], rocks: ["hideRocks"],
+  light: ["lightMode", "goldenSun", "sunFrom", "sunHeight", "shadows", "light", "contrast", "colorStrength", "paint"], elevation: ["hillshade", "reliefLook", "reliefScale", "contours"]
+};
+
 type Thumb = { id: string; label: string; img: string; on: boolean; pick: () => void };
 /** Pictures to pick from: two to a row, or in a phone's tool sheet one row to swipe. */
 const pickRow = (row: boolean, grid: string) => (row ? "flex gap-2 overflow-x-auto dg-noscrollbar touch-pan-x touch-pan-y snap-x -mx-3 px-3 pb-1" : grid);
@@ -115,6 +131,7 @@ export function Thumbs({ label, items, testid, cols = 2 }: { label: string; item
 
 /** A part's colors: a few to pick (as pictures), or its own. */
 function PartColors({ p, s }: { p: LookPart; s: MapStyle }) {
+  const setStyle = useLookSet();
   const field = COLOR_FIELD[p], value = s[field], base = import.meta.env.BASE_URL;
   const mix = treeMixOf(s).join();
   const picks = COLOR_PICKS[p] as { id: string; label: string; color: string; mix?: string[] }[];
@@ -155,7 +172,11 @@ let wanted: Part | null = null;
 export const openLookPart = (p: Part) => { wanted = p; };
 
 export function MapLookPanel() {
-  const s = useCourse(c => c.doc.style);
+  // (the course map's, or a printout's own over what it follows)
+  const target = useContext(LookTarget);
+  const courseStyle = useCourse(c => c.doc.style);
+  const s = target?.s ?? courseStyle, b = target?.base;
+  const setStyle = target?.set ?? setCourseStyle;
   const hasBrush = useCourse(c => c.doc.items.some(i => i.type === "area" && brushOnly(i)));
   // (Rocks listed only where the course has some)
   const hasRocks = useCourse(c => !!c.doc.style.hideRocks || c.doc.items.some(i => i.type === "rock" || (i.type === "area" && i.kind === "rock")));
@@ -175,6 +196,8 @@ export function MapLookPanel() {
   /** One part's setting changed (kept apart from its style's own). */
   const setPart = <K extends LookPart>(part: K, patch: Partial<LookParts[K]>) => setStyle({ lookParts: { ...s.lookParts, [part]: { ...s.lookParts?.[part], ...patch } } });
   const resetPart = (part: Part) => {
+    // (a printout's: the part as what it follows draws it)
+    if (b) { setStyle({ ...Object.fromEntries(PART_KEYS[part].map(k => [k, b[k]])), ...(ownLook(part) ? { lookParts: { ...s.lookParts, [part]: b.lookParts?.[part] } } : {}) }); return; }
     if (part === "light") { setStyle(LIGHT_RESET); return; }
     if (part === "elevation") { setStyle(ELEVATION_RESET); return; }
     if (part === "rocks") { setStyle({ hideRocks: undefined }); return; }
@@ -182,15 +205,19 @@ export function MapLookPanel() {
     delete own[part];
     setStyle({ lookParts: Object.keys(own).length ? own : undefined, ...(part === "paths" ? { pathOrder: undefined } : {}), ...(part === "trees" ? WOODS_RESET : {}) });
   };
-  const pickTheme = (id: string) => setStyle({ mapLook: id === "classic" ? undefined : (id as MapStyle["mapLook"]), lookParts: undefined, lightMode: undefined, goldenSun: undefined });
-  // (every part back to the style's own, in one undo step)
-  const resetAll = () => setStyle({ ...LIGHT_RESET, ...ELEVATION_RESET, ...WOODS_RESET, lookParts: undefined, pathOrder: undefined, hideRocks: undefined });
+  const pickTheme = (id: string) => (b ? setStyle({ mapLook: id === "classic" ? undefined : (id as MapStyle["mapLook"]), lookParts: {}, lightMode: undefined, goldenSun: undefined }) : setStyle({ mapLook: id === "classic" ? undefined : (id as MapStyle["mapLook"]), lookParts: undefined, lightMode: undefined, goldenSun: undefined }));
+  // (every part back to the style's own, in one undo step; a printout's: all as what it follows)
+  const resetAll = () => b ? setStyle({ ...Object.fromEntries(Object.values(PART_KEYS).flat().map(k => [k, b[k]])), mapLook: b.mapLook, lookParts: b.lookParts }) : setStyle({ ...LIGHT_RESET, ...ELEVATION_RESET, ...WOODS_RESET, lookParts: undefined, pathOrder: undefined, hideRocks: undefined });
   const current = (p: Part) => (p === "elevation" ? ELEVATION_LOOKS.find(l => l.id === relief)!.label : p === "light" ? LIGHT_MODES.find(m => m.id === lt.mode)!.label : p === "rocks" ? (s.hideRocks ? "Hidden" : "Shown") : (PART_CHOICES[p] as { id: string; label: string }[]).find(c => c.id === parts[p].style)?.label ?? "");
   const lightChanged = !!s.lightMode || s.goldenSun !== undefined || s.sunFrom !== undefined || LIGHT_KEYS.some(k => s[k] !== undefined && s[k] !== DEF[k]);
   const woodsChanged = s.conifers !== undefined || s.autumnVivid !== undefined || !!s.treeKinds || (s.treeCover ?? DEF.treeCover) !== DEF.treeCover || (s.forest ?? DEF.forest) !== DEF.forest;
-  const changed = (p: Part) => (p === "elevation" ? relief !== "shaded" || (s.reliefScale ?? 1) !== 1 : p === "light" ? lightChanged : p === "rocks" ? !!s.hideRocks : partChanged(s, p) || (p === "paths" && !!s.pathOrder) || (p === "trees" && woodsChanged));
+  const themeChanged = (p: Part) => (p === "elevation" ? relief !== "shaded" || (s.reliefScale ?? 1) !== 1 : p === "light" ? lightChanged : p === "rocks" ? !!s.hideRocks : partChanged(s, p) || (p === "paths" && !!s.pathOrder) || (p === "trees" && woodsChanged));
+  // (a printout's: the part drawn otherwise than what it follows)
+  const changed = (p: Part) => (b ? PART_KEYS[p].some(k => !sameValue(s[k], b[k])) || (ownLook(p) && !sameValue(s.lookParts?.[p], b.lookParts?.[p])) : themeChanged(p));
   // (the style card says Changed when any part shows its dot; Reset all takes every dot away)
-  const mixed = PARTS.some(changed);
+  const mixed = PARTS.some(themeChanged);
+  // (a printout's style its own at all: the style picked, or any part)
+  const away = !!b && (PARTS.some(changed) || !sameValue(s.mapLook, b.mapLook));
   const base = import.meta.env.BASE_URL;
   const row = useContext(InToolSheet);
 
@@ -211,7 +238,7 @@ export function MapLookPanel() {
 
       <div className="flex items-center justify-between mb-1.5 mt-3">
         <div className="text-[12px] font-semibold text-zinc-400 px-1">Parts of the map</div>
-        {mixed && <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 touch:py-2.5 touch:-my-2.5" onClick={resetAll} title="Every part back to the map style's own"><RotateCcw size={12} /> Reset all</button>}
+        {(b ? away : mixed) && <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 touch:py-2.5 touch:-my-2.5" onClick={resetAll} title={b ? undefined : "Every part back to the map style's own"} data-testid="look-reset-all"><RotateCcw size={12} /> {target?.back ?? "Reset all"}</button>}
       </div>
       <div className="rounded-[16px] bg-white/[0.06] overflow-hidden">
       {PARTS.filter(p => p !== "rocks" || hasRocks).map(p => {
@@ -251,7 +278,7 @@ export function MapLookPanel() {
                     <SunFromSlider s={s} />
                     {lt.mode === "midday" && <LookSlider value={s.sunHeight ?? 38} label="Sun height" min={12} max={80} step={2} format={x => `${Math.round(x)}° · ${x < 25 ? "long shadows" : x < 50 ? "afternoon" : "midday"}`} onDone={v => setStyle({ sunHeight: v })} />}
                     <LookSlider value={s.shadows ?? 0.65} label="Shadows" min={0} max={1} step={0.05} format={pct} onDone={v => setStyle({ shadows: v })} />
-                    <div className="-mx-4"><FineTuning s={s} /></div>
+                    <div className="-mx-4"><FineTuning s={s} set={target?.set} base={b} /></div>
                   </>
                 ) : (
                   <>
@@ -275,11 +302,11 @@ export function MapLookPanel() {
                       </>
                     )}
                     {p === "fairway" && <LookSlider value={parts.fairway.bright} label="Brightness" min={0.8} max={1.3} step={0.02} format={pct} onDone={v => setPart("fairway", { bright: v })} />}
-                    {p === "fairway" && <FairwayHoles />}
+                    {p === "fairway" && !b && <FairwayHoles />}
                     {p === "paths" && <PathOrder s={s} />}
                   </>
                 )}
-                {changed(p) && <button className="mt-2 text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 touch:py-2.5" onClick={() => resetPart(p)} title="The map style's own again" data-testid="part-reset"><RotateCcw size={12} /> Reset</button>}
+                {changed(p) && <button className="mt-2 text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 touch:py-2.5" onClick={() => resetPart(p)} title={b ? undefined : "The map style's own again"} data-testid="part-reset"><RotateCcw size={12} /> Reset</button>}
               </div>
             )}
           </div>

@@ -237,7 +237,7 @@ export function HolePageLook() {
   const ownShow = (forHole ? own?.show : all?.show) ?? {};
   // (Reset: these settings back as they start; the look, what was added to the pages and where
   // their pieces were put, stay)
-  const resetting = !!all && (["others", "fade", "show", "otherTees", "teeFade", "teePads", "teeColors", "allLengths", "lines", "basketMark", "basketSize"] as const).some(k => all[k] !== undefined);
+  const resetting = !!all && (["others", "fade", "show", "otherTees", "teeFade", "teePads", "teeColors", "allLengths", "lines", "basketMark", "basketSize", "style"] as const).some(k => all[k] !== undefined);
   const reset = forHole ? null : (
     <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} data-testid="page-reset"
       onClick={() => changeDoc(d => ({ style: { ...d.style, holePage: d.style.holePage && (d.style.holePage.look || d.style.holePage.layout || d.style.holePage.extras) ? { look: d.style.holePage.look, layout: d.style.holePage.layout, extras: d.style.holePage.extras } : undefined } }))}>
