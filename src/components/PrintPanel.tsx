@@ -15,6 +15,7 @@ import { addImage, addText, pictureFrom, textSize } from "./PageEditor";
 import { addExtra, askTyping, drawnNow, holesWithOwn, layersOf, onDrawn, putBack, removeSponsor, setLayerShown, type Layer, type TargetKey } from "./printouts";
 import { Button, Field, Section, Segmented, Slider, TextInput, Toggle } from "./ui";
 import { TeePadsPick, ownTees, type TeeSettings } from "./OtherTees";
+import { BasketPick } from "./BasketPick";
 import { PrintLines } from "./DesignPanel";
 
 /** Add: text, a picture, a QR code, the hole's sponsors, or one of the sponsors (a row each, its
@@ -227,7 +228,7 @@ export function HolePageLook() {
   const own = holeId ? doc.holes.find(h => h.id === holeId)?.page : undefined, all = doc.style.holePage;
   const teeFade = own?.teeFade ?? all?.teeFade ?? TEE_FADE;
   // (for every hole: a hole with its own choice of the setting follows too, so every page is as the panel says)
-  const setPage = (p: TeeSettings & { teeFade?: number; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show">, history = true, parts: string[] = []) =>
+  const setPage = (p: TeeSettings & { teeFade?: number; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize">, history = true, parts: string[] = []) =>
     changeDoc(d => (forHole
       ? { holes: d.holes.map(h => (h.id === holeId ? { ...h, page: { ...h.page, ...p } } : h)) }
       : { style: { ...d.style, holePage: { ...d.style.holePage, ...p } }, holes: d.holes.map(h => { const s = followAll(h.page, Object.keys(p), parts); return s === h.page ? h : { ...h, page: s }; }) }), history);
@@ -236,7 +237,7 @@ export function HolePageLook() {
   const ownShow = (forHole ? own?.show : all?.show) ?? {};
   // (Reset: these settings back as they start; the look, what was added to the pages and where
   // their pieces were put, stay)
-  const resetting = !!all && (["others", "fade", "show", "otherTees", "teeFade", "teePads", "teeColors", "allLengths", "lines"] as const).some(k => all[k] !== undefined);
+  const resetting = !!all && (["others", "fade", "show", "otherTees", "teeFade", "teePads", "teeColors", "allLengths", "lines", "basketMark", "basketSize"] as const).some(k => all[k] !== undefined);
   const reset = forHole ? null : (
     <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} data-testid="page-reset"
       onClick={() => changeDoc(d => ({ style: { ...d.style, holePage: d.style.holePage && (d.style.holePage.look || d.style.holePage.layout || d.style.holePage.extras) ? { look: d.style.holePage.look, layout: d.style.holePage.layout, extras: d.style.holePage.extras } : undefined } }))}>
@@ -265,6 +266,8 @@ export function HolePageLook() {
         <Toggle label="Distances" checked={!!pm.distances} onChange={v => setPage({ show: { ...ownShow, distances: v } }, true, ["distances"])} />
         <Toggle label="Putting circle" checked={!!pm.circle} onChange={v => setPage({ show: { ...ownShow, circle: v } }, true, ["circle"])} />
       </div>
+      <BasketPick testid="page-basket" mark={pm.basketMark} size={pm.basketSize} onMark={v => setPage({ basketMark: v })} onSize={v => setPage({ basketSize: v }, false)}
+        back={(forHole ? own : all) && ((forHole ? own : all)!.basketMark !== undefined || (forHole ? own : all)!.basketSize !== undefined) ? { label: forHole ? "Basket as on every page" : "Basket as on the course map", onClick: () => setPage({ basketMark: undefined, basketSize: undefined }) } : undefined} />
       <PrintLines t="page" lines={own?.lines ?? all?.lines} own={!!(own?.lines ?? (forHole ? undefined : all?.lines))} back={forHole ? "Lines as on every page" : "Lines as on the course map"} throwLines={pm.throwLines} onLines={(l, h) => setPage({ lines: l }, h)} />
       {forHole && doc.holes.length > 1 && <ApplyToHoles fromId={holeId!} apply={applyTo} testid="page-apply" />}
       <OwnHoles t="page" />

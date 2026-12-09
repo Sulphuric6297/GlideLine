@@ -1,7 +1,8 @@
 // The Design step's controls: how the printed map looks (its style, colors, title block, what shows).
 import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
 import { ApplyToHoles } from "./ApplyToHoles";
-import { BASKET_MARKS, basketMark, bestRotation } from "../lib/mapSvg";
+import { bestRotation } from "../lib/mapSvg";
+import { BasketPick } from "./BasketPick";
 import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
@@ -178,7 +179,7 @@ function TeeSignSettings() {
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
-  const resetting = !!sg && (sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
+  const resetting = !!sg && (sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
   const reset = forHole
     ? null
     : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
@@ -220,6 +221,8 @@ function TeeSignSettings() {
       <div data-testid="sign-parts">
         {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } }, true, [id])} />)}
       </div>
+      <BasketPick testid="sign-basket" mark={eff.basketMark} size={eff.basketSize} onMark={v => patch({ basketMark: v })} onSize={v => patch({ basketSize: v }, false)}
+        back={own.basketMark !== undefined || own.basketSize !== undefined ? { label: forHole ? "Basket as on every sign" : "Basket as on the course map", onClick: () => patch({ basketMark: undefined, basketSize: undefined }) } : undefined} />
       {/* (the signs' own lines: as the course map's until one is changed here) */}
       <PrintLines t="sign" lines={eff.lines} own={!!(forHole ? own.lines : eff.lines)} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />
       {spots.length > 0 && (
@@ -319,6 +322,7 @@ export function DesignPanel() {
         <Toggle label="Throw lines" checked={s.throwLines} onChange={v => setStyle({ throwLines: v })} />
         <Toggle label="Distances" checked={s.distances} onChange={v => setStyle({ distances: v })} />
         <Toggle label="Putting circle" checked={s.circle} onChange={v => setStyle({ circle: v })} />
+        <BasketPick testid="basket" mark={s.basketMark ?? "basket"} size={s.basketSize ?? 1} onMark={v => setStyle({ basketMark: v })} onSize={v => setStyle({ basketSize: v === 1 ? undefined : v }, false)} />
         <div className="mt-3"><TeePadsPick forMap testid="map-tees" t={{ otherTees: s.otherTees, teePads: s.teePads, teeColors: s.teeColors, allLengths: s.allLengths }} fade={s.otherTeeFade ?? TEE_FADE} lengths="Lengths for every layout" onSet={p => setStyle(p)} onFade={(v, h) => setStyle({ otherTeeFade: v }, h)} /></div>
         <MapLines />
       </Section>
@@ -398,21 +402,6 @@ export function DesignPanel() {
                 {[m.ob, s.hazard, AREA_KINDS.casual.color, m.nogo].map((c, i) => <span key={i} className="w-2.5 h-4 rounded-sm border border-zinc-900" style={{ background: c }} />)}
               </span>
               {m.label}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Basket marks">
-          {BASKET_MARKS.map(m => (
-            <button
-              key={m.value}
-              role="radio"
-              aria-checked={s.basketMark === m.value}
-              data-testid={`basket-mark-${m.value}`}
-              onClick={() => setStyle({ basketMark: m.value })}
-              className={`rounded-lg border p-1 flex flex-col items-center gap-1 transition-colors ${s.basketMark === m.value ? "border-orange-500 bg-orange-500/10" : "border-white/[0.12] hover:border-zinc-500"}`}
-            >
-              <svg viewBox="0 0 40 40" className="w-10 h-10 rounded" style={{ background: s.fairway }} dangerouslySetInnerHTML={{ __html: basketMark(m.value, { x: 20, y: m.value === "flag" ? 30 : 20 }, 2, s.basket, "7") }} />
-              <span className="text-[10px] font-semibold text-zinc-300">{m.label}</span>
             </button>
           ))}
         </div>

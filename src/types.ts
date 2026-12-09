@@ -499,7 +499,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show">;
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -701,6 +701,9 @@ export interface HolePageSettings {
   allLengths?: boolean;
   /** The pages' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** How its maps draw the baskets: their mark and size (unset: the course map's). */
+  basketMark?: BasketMark;
+  basketSize?: number;
   layout?: Record<string, PiecePlace>;
   extras?: PrintExtra[];
 }
@@ -726,6 +729,9 @@ export interface SignSettings {
   allLengths?: boolean;
   /** The signs' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** How its maps draw the baskets: their mark and size (unset: the course map's). */
+  basketMark?: BasketMark;
+  basketSize?: number;
   /** Parts shown or left out (unset: as by default). */
   show?: Partial<Record<SignPart, boolean>>;
   /** What fills a wide sign's spot under the notes (unset: the course map). */
@@ -921,6 +927,8 @@ export interface MapStyle {
   basketBand?: string;
   /** How baskets are drawn on printed maps and tee signs. */
   basketMark: BasketMark;
+  /** The baskets' size on the map, times their own (unset: 1). */
+  basketSize?: number;
   /** Colors for regulated areas: the common map habit (red OB, purple out of play) or the PDGA
    * course marking colors (white OB, red out of play). Hazards are yellow, casual areas blue, mando
    * lines and drop zones orange in both. */

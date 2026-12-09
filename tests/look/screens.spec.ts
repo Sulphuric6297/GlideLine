@@ -215,7 +215,7 @@ test("basket marks", async ({ page }) => {
     await shot(page, `15-basket-${mark}`);
   }
   await page.getByTestId("basket-mark-basket").scrollIntoViewIfNeeded();
-  await page.getByRole("radiogroup", { name: "Basket marks" }).locator("..").screenshot({ path: "look/15-basket-picker.png" });
+  await page.getByRole("radiogroup", { name: "Basket mark" }).first().locator("..").screenshot({ path: "look/15-basket-picker.png" });
 });
 
 test("features close up", async ({ page }) => {

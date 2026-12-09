@@ -5,7 +5,7 @@ import { fitAttr, capAttr, midAttr } from "./fitText";
 import { inkThatReads } from "./symbols";
 import { AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS } from "../constants";
 import { fieldKindOf } from "./fields";
-import type { AreaItem, BasketItem, CourseDoc, CourseItem, LineItem, MapStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
+import type { AreaItem, BasketItem, BasketMark, CourseDoc, CourseItem, LineItem, MapStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
 import { renderFieldGuide, renderOpenView, renderTrailhead } from "./signLooks";
 import { activeLayout, otherTeesAs, lengthsFrom, TEE_FADE, withLines, belongsTo, fairwayOutline, holeBaskets, holeTees, linePath, obFor, obPieces, throwLine, taglineOf, titleFontOf } from "./course";
 import { boundsOf, dist, distanceToPath, pathLength, pointAlong, pointInPolygon, rotatePoint, smoothPath } from "./geom";
@@ -174,6 +174,9 @@ export const signOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string) 
     allLengths: h.allLengths ?? g.allLengths ?? false,
     /** Its own throw lines: the hole's, else every sign's (unset: the course map's). */
     lines: h.lines ?? g.lines,
+    /** How its map draws the baskets: the hole's, else every sign's, else the course map's. */
+    basketMark: (h.basketMark ?? g.basketMark ?? doc.style.basketMark ?? "basket") as BasketMark,
+    basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1,
     show,
     // (the small course map is gone from signs, too rough to be of use: the green in its place)
     spot: (() => { const s = h.spot ?? g.spot ?? ((h.show?.courseMap ?? g.show?.courseMap) === false ? "none" : "green"); return (s === "courseMap" ? "green" : s) as SignSpot; })(),
@@ -216,14 +219,14 @@ export const holeOfText = (doc: CourseDoc, label: string, stats: { holeId: strin
  * fairways, tees, baskets, mandos and drop zones gone; a basket it shares stays, as its own). */
 export const signMapDoc = (doc: CourseDoc, holeId: string): CourseDoc => {
   const sign = signOf(doc, holeId);
-  return printMapDoc(doc, holeId, { others: sign.others, fade: sign.fade, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances") });
+  return printMapDoc(doc, holeId, { others: sign.others, fade: sign.fade, throwLines: sign.show("throwLine"), circle: sign.show("circle"), distances: sign.show("distances"), basketMark: sign.basketMark, basketSize: sign.basketSize });
 };
 /** What a printout's hole map shows: the other holes (faded, left out or as clear as its own), the
  * throw lines, putting circle and distances. */
-export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean };
+export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean; basketMark: BasketMark; basketSize: number };
 /** The course as a printout's hole map draws it: its other holes left out where it says so. */
 export const printMapDoc = (doc: CourseDoc, holeId: string, m: PrintMap): CourseDoc => {
-  const style = { ...doc.style, throwLines: m.throwLines, circle: m.circle, distances: m.distances };
+  const style = { ...doc.style, throwLines: m.throwLines, circle: m.circle, distances: m.distances, basketMark: m.basketMark, basketSize: m.basketSize === 1 ? undefined : m.basketSize };
   if (m.others !== "hidden") return { ...doc, style };
   const items = doc.items.flatMap((i): CourseItem[] => {
     if (i.type === "basket") {

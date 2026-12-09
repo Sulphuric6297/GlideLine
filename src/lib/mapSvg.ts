@@ -738,7 +738,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       sink.push(`<path d="${dd}" fill="${color}"${edge}/>`);
     };
     // (where a line toward the basket stops in the painted looks: just outside its putting circle, or its mark)
-    const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts) / k) + 3 / k;
+    const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1)) / k) + 3 / k;
     let unders: string[] = [], fills: string[] = [];
     // (where a line stops, from the basket, in the painted looks: every line that comes to the
     // basket, the main one and another tee's own alike, at its putting circle, or by the basket
@@ -961,7 +961,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       // (this hole's own settings over the map's)
       const s = layers.ownHoles ? holeStyleOf(s0, st.holeId, layers.ownHoles === "lines") : s0;
       // (where its lines stop, by its own putting circle: drawn or not, the hole's own say)
-      const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts) / k) + 3 / k;
+      const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1)) / k) + 3 / k;
       if (classicLook) ownEnd = Math.max(short, 22 / k) + 8 / k;
       const hole = doc.holes.find(h => h.id === st.holeId)!;
       const o = dim(st.holeId);
@@ -1472,7 +1472,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   }
   for (const b of items.filter(i => i.type === "basket") as BasketItem[]) {
     const p = toScreen(b);
-    const r = 5.2 * ts;
+    const bs = s.basketSize ?? 1, r = 5.2 * ts * bs;
     const o = Math.max(...[b.holeId, ...(b.alsoHoles ?? [])].map(h => Number(dim(h))));
     const multi = holeBaskets(doc, b.holeId).length > 1;
     // (a basket several holes play to carries each one's number)
@@ -1508,7 +1508,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
-    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number, under)}`);
+    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts * bs, s.basket, number, under)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
     sym.push(`</g>`);
   }

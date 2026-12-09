@@ -69,7 +69,8 @@ const JUST_THE_HOLE = new Set(["map", "number"]);
 export const pageMapOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string): PrintMap => {
   const g = doc.style.holePage ?? {}, h = doc.holes.find(x => x.id === holeId)?.page ?? {};
   const show = (p: "throwLine" | "distances" | "circle") => h.show?.[p] ?? g.show?.[p];
-  return { others: h.others ?? g.others ?? "faded", fade: h.fade ?? g.fade ?? 0.35, throwLines: show("throwLine") ?? true, circle: show("circle") ?? doc.style.circle, distances: show("distances") ?? doc.style.distances };
+  return { others: h.others ?? g.others ?? "faded", fade: h.fade ?? g.fade ?? 0.35, throwLines: show("throwLine") ?? true, circle: show("circle") ?? doc.style.circle, distances: show("distances") ?? doc.style.distances,
+    basketMark: h.basketMark ?? g.basketMark ?? doc.style.basketMark ?? "basket", basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1 };
 };
 
 /** A hole's page settings: its look, and each piece's place (the hole's own over the course's;

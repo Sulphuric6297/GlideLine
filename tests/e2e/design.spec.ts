@@ -203,32 +203,48 @@ test("light and shadow: the sun, shadows and brightness repaint the Forest map, 
   await expect(panel.getByRole("button", { name: "Reset" })).toHaveCount(0);
 });
 
-test("picking a basket mark changes the map's baskets", async ({ page }) => {
+test("picking a basket mark and size, for each kind of map", async ({ page }) => {
   await blankCourse(page);
   await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "3 Map" }).click();
   const pageSvg = page.getByTestId("design-page");
-  // (the marks are shared by every page: the General tab, which shows a tee sign, its hole's
-  // basket on its map and in its green up close)
-  await page.getByRole("tab", { name: "General" }).click();
+  const markWidth = async (mark: string) => (await pageSvg.locator(`[data-mark="${mark}"]`).first().boundingBox())!.width;
+  // The course map: Basket under Lines, its mark and size
+  await page.getByRole("tab", { name: "Course map" }).click();
+  await page.getByTestId("page-tool-drawn-on-map").click();
   await expect(page.getByTestId("basket-mark-basket")).toHaveAttribute("aria-checked", "true");
-  await expect(pageSvg.locator('[data-mark="basket"]').first()).toBeAttached();
   await page.getByTestId("basket-mark-flag").click();
   await expect.poll(async () => (await course(page)).style.basketMark).toBe("flag");
-  await expect(page.getByTestId("basket-mark-flag")).toHaveAttribute("aria-checked", "true");
-  await expect(pageSvg.locator('[data-mark="flag"]').first()).toBeAttached();
-  await expect(pageSvg.locator('[data-mark="basket"]')).toHaveCount(0);
-  await page.getByTestId("basket-mark-number").click();
-  await expect.poll(async () => (await course(page)).style.basketMark).toBe("number");
+  await expect(pageSvg.locator('[data-mark="flag"]')).toHaveCount(1);
+  const w0 = await markWidth("flag");
+  const size = page.getByTestId("basket").getByLabel("Size");
+  await size.fill("2");
+  await size.dispatchEvent("pointerup");
+  await expect.poll(async () => (await course(page)).style.basketSize).toBe(2);
+  await expect.poll(() => markWidth("flag")).toBeGreaterThan(w0 * 1.6);
+  // The tee sign follows the course map's, until it has its own
+  await page.getByRole("tab", { name: "Tee sign" }).click();
+  await expect(page.getByTestId("sign-basket-mark-flag")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("sign-basket-mark-number").click();
+  await expect.poll(async () => (await course(page)).style.sign?.basketMark).toBe("number");
   await expect(pageSvg.locator('[data-mark="number"]').first()).toContainText("1");
-  // The course map: its one basket with the mark chosen; another color keeps it
-  await page.getByRole("tab", { name: "Course map" }).click();
-  await expect(pageSvg.locator('[data-mark="number"]')).toHaveCount(1);
-  await expect(pageSvg.locator('[data-mark="flag"]')).toHaveCount(0);
-  await page.getByTestId("colors-trees-deep").click();
-  await expect.poll(async () => (await course(page)).style.trees).toBe("#2a3d2e");
-  expect((await course(page)).style.basketMark).toBe("number");
+  // (and back to the course map's)
+  await page.getByTestId("sign-basket-back").click();
+  await expect.poll(async () => (await course(page)).style.sign?.basketMark).toBeUndefined();
+  await expect(page.getByTestId("sign-basket-mark-flag")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("sign-basket-back")).toHaveCount(0);
+  // The hole page: the course map's flag, its own size
+  await page.getByRole("tab", { name: "Hole page" }).click();
+  await expect(page.getByTestId("page-basket-mark-flag")).toHaveAttribute("aria-checked", "true");
+  const pageSize = page.getByTestId("page-basket").getByLabel("Size");
+  await pageSize.fill("0.5");
+  await pageSize.dispatchEvent("pointerup");
+  await expect.poll(async () => (await course(page)).style.holePage?.basketSize).toBe(0.5);
+  // The course map keeps its own; Reset puts the page's back to the course map's
+  expect((await course(page)).style.basketMark).toBe("flag");
+  await page.getByTestId("page-reset").click();
+  await expect.poll(async () => (await course(page)).style.holePage?.basketSize).toBeUndefined();
 });
 
 // The printed pages' contents (pure logic: the SVG is built without a browser)
@@ -562,6 +578,7 @@ test("the Lines tool: Line look, each tee's line set its own way, and where line
   await expect.poll(async () => (await course(page)).style.holeStyles).toBeUndefined();
   // (Zoom to hole: the hole never smaller, and all of it in sight; picking alone never zoomed it)
   const line = page.locator(`[data-testid=design-page] [data-hole="${hole.id}"]`).first();
+  await expect(line).toBeVisible();
   const before = (await line.boundingBox())!.width;
   await one.getByTestId("hole-zoom").click();
   await page.waitForTimeout(600);
@@ -1703,7 +1720,7 @@ plain("hole pages: their map's other holes, throw lines, distances and putting c
   const art = { contours: null, hillshade: null };
   const page = (id = h1.id) => renderHolePage(doc, id, "letter", art)!.svg;
   // (unset: the other holes faded, the line drawn, distances and circle as the course map has them)
-  plainExpect(pageMapOf(doc, h1.id)).toEqual({ others: "faded", fade: 0.35, throwLines: true, circle: doc.style.circle, distances: doc.style.distances });
+  plainExpect(pageMapOf(doc, h1.id)).toEqual({ others: "faded", fade: 0.35, throwLines: true, circle: doc.style.circle, distances: doc.style.distances, basketMark: doc.style.basketMark, basketSize: 1 });
   const before = page();
   doc.style.holePage = { show: { throwLine: true } };
   plainExpect(page()).toBe(before);
