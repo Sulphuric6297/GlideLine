@@ -80,6 +80,17 @@ export interface BasketItem extends BaseItem {
 }
 
 /** A mandatory: the disc must pass on this side of it (an arrow sign on a post or a tree). */
+/** A leader line's settings (unset: the default). */
+export interface Leader {
+  show?: boolean;
+  line?: "dotted" | "dashed" | "solid";
+  shape?: "straight" | "curved" | "elbow";
+  end?: "none" | "circle" | "arrow";
+  color?: string;
+  width?: number;
+  opacity?: number;
+}
+
 export interface MandoItem extends BaseItem {
   type: "mando";
   holeId?: string;
@@ -920,9 +931,12 @@ export interface MapStyle {
    * "tag:ITEM", "text:ITEM"): moved by (dx, dy) feet on the ground, or hidden. `placed`: moved
    * from where the label goes by itself now, clear of the lines and pads (unset: from where it
    * went before labels kept clear, so a label dragged then stays where it was put). `size`: its
-   * own size, times its kind's (sizes). Symbols ("am:ITEM", "mando:ITEM", "dz:ITEM",
-   * "basket:ITEM") are sized or hidden, never moved off what they mark. */
-  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean; size?: number }>;
+   * own size, times its kind's (sizes). Symbols ("am:ITEM", "mando:ITEM", "dz:ITEM") move too,
+   * a leader line back to what they mark (`leader`: its own settings, over leaders); a basket
+   * ("basket:ITEM") and a gate are sized or hidden, never moved off what they mark. */
+  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean; size?: number; leader?: Leader }>;
+  /** Leader lines from moved marks to the spots they mark, on the course map. */
+  leaders?: Leader;
   /** How big each kind of label or symbol is on the course map, times as it starts ("num",
    * "dist", "name", "tag", "walk", "text", "mando", "dz", "am:KIND"; baskets: basketSize). */
   sizes?: Record<string, number>;

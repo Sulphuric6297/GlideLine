@@ -11,6 +11,7 @@ import { byNumber, holeLabel, holeNumber } from "../lib/course";
 import { HolePanel, stepHole } from "./HolePanel";
 import { useCanopy, useRelief } from "./useRelief";
 import { labelFixed, labelSizeOf, moveLabel } from "./PageEditor";
+import { leaderSvg } from "../lib/leaders";
 import { gateSymbol } from "../lib/symbols";
 import { duplicatePicked, extrasOf, movePicked, noteOf, onAskTyping, patchPicked, pickedOf, rememberBoard, removePicked, setDrawn, sizePicked, sizeWordsPicked, takeTyping, type TargetKey } from "./printouts";
 import { useToolOpen } from "./pageToolState";
@@ -56,6 +57,9 @@ const hex = (c: string) => {
 /** `compact`: a phone's layout (two rows of controls, the page fitted edge to edge, pinch to zoom);
  * `topInset` keeps the controls clear of a top bar over it. */
 /** The page being designed (`preview`: shown only, as Export shows what goes out). */
+/** A mark's leader line as it's dragged (see leaders.ts). */
+type Lead = { g: Element; orig: string; at: { x: number; y: number }; from: { x: number; y: number }; L: Parameters<typeof leaderSvg>[3] & { r: number; ts: number } };
+
 export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, preview: only = false }: { compact?: boolean; topInset?: number; bottomInset?: number; preview?: boolean }) {
   const live = useCourse(s => s.doc);
   const doc = useDeferredValue(live);
@@ -321,7 +325,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const [copyBoxes, setCopyBoxes] = useState<Box[]>([]);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [typing, setTyping] = useState<{ id: string; text: string; box: Box; font?: string; lines: boolean; placeholder?: string } | null>(null);
-  const drag = useRef<{ mode: "move" | "size" | "turn" | "slide"; inv?: DOMMatrix; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; fr?: [number, number]; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
+  const drag = useRef<{ mode: "move" | "size" | "turn" | "slide"; inv?: DOMMatrix; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; fr?: [number, number]; dx: number; dy: number; lines: { x: number[]; y: number[] }; lead?: Lead } | null>(null);
   const elOf = (id: string) =>
     svgHost.current?.querySelector(id.startsWith("label:") ? `[data-label="${CSS.escape(id.slice(6))}"]` : `[data-el="${CSS.escape(id)}"]`) as SVGGElement | null;
   /** Its other drawings (the scorecard's second card), placed and picked with it. */
@@ -646,7 +650,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (!corner && !turn && fresh && e.pointerType === "touch") { tapPick.current = { id, pid: e.pointerId, x: e.clientX, y: e.clientY }; return; }
     if (fresh) setEd({ designSel: id });
     // (a symbol stays on what it marks: picked, sized by its corners, never dragged)
-    if (!corner && !turn && id.startsWith("label:") && labelFixed(id.slice(6))) { setHover(null); return; }
+    if (!corner && !turn && id.startsWith("label:") && labelFixed(getDoc(), id.slice(6))) { setHover(null); return; }
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -668,7 +672,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       mode: corner ? "size" : "move", finger, id, el, orig: el.getAttribute("transform") ?? "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: kRef.current, W, H, box: b, nat,
       corner: { x: b.x + sx * b.w, y: b.y + sy * b.h }, anchor: id.startsWith("label:") ? labelAnchor(el, b) : { x: b.x + (1 - sx) * b.w, y: b.y + (1 - sy) * b.h }, f: 1, dx: 0, dy: 0,
       fr: id.startsWith("label:") ? (() => { const z = labelSizeOf(getDoc(), id.slice(6)).size; return [0.3 / z, 4 / z] as [number, number]; })() : [0.1, 10],
-      lines: corner ? { x: [], y: [] } : linesFor(id, finger), cp: copiesOf(id).map(c => [c, c.getAttribute("transform") ?? ""])
+      lines: corner ? { x: [], y: [] } : linesFor(id, finger), cp: copiesOf(id).map(c => [c, c.getAttribute("transform") ?? ""]),
+      lead: !corner && id.startsWith("label:") ? leadOf(el, id.slice(6)) : undefined
     };
     setHover(null);
   };
@@ -730,6 +735,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       d.dy = dy;
       d.el.setAttribute("transform", `translate(${dx} ${dy}) ${d.orig}`);
       d.cp?.forEach(([c, o]) => c.setAttribute("transform", `translate(${dx} ${dy}) ${o}`));
+      // (a mark's leader line, from where it's going back to its spot)
+      if (d.lead) d.lead.g.innerHTML = leaderSvg({ x: d.lead.from.x + dx, y: d.lead.from.y + dy }, d.lead.at, d.lead.L.r, d.lead.L, d.lead.L.ts);
       setSelBox({ ...d.box, x: d.box.x + dx, y: d.box.y + dy });
     } else {
       const A = d.anchor, C = d.corner;
@@ -774,6 +781,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     // (a label sized: shown so till the page is drawn again with its new size, never back first)
     if (d.id.startsWith("label:")) { if (still || d.mode !== "size") liveScale(d.el, null); else holdScale(d.el); }
     if (still) {
+      if (d.lead) d.lead.g.innerHTML = d.lead.orig;
       d.el.setAttribute("transform", d.orig);
       d.cp?.forEach(([c, o]) => c.setAttribute("transform", o));
       setSelBox(d.box);
@@ -843,6 +851,14 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   };
   const gateWas = useRef(new WeakMap<Element, string>());
   /** A label's own spot on the page, where it's sized about (a gate: the middle of its box). */
+  /** A mark's leader line, to draw again as it's dragged: where it is, its spot, how it's drawn. */
+  const leadOf = (el: Element, lid: string): Lead | undefined => {
+    const raw = el.getAttribute("data-lead"), an = el.getAttribute("data-anchor"), at = el.getAttribute("data-at");
+    const g = svgHost.current?.querySelector(`[data-leader="${CSS.escape(lid)}"]`);
+    if (!raw || !an || !at || !g) return undefined;
+    const [ax, ay] = an.split(" ").map(Number), [fx, fy] = at.split(" ").map(Number);
+    return { g, orig: g.innerHTML, at: { x: ax, y: ay }, from: { x: fx, y: fy }, L: JSON.parse(raw) };
+  };
   const labelAnchor = (el: Element, b: Box) => {
     const a = el.getAttribute("data-at")?.split(" ").map(Number), m = (el as SVGGraphicsElement).getScreenCTM?.();
     if (!a || !m || el.hasAttribute("data-gate")) return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
@@ -1001,7 +1017,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
         if (!el) return;
         const step = e.shiftKey ? 10 : 1, { W, H } = dims();
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        if (designSel.startsWith("label:") && labelFixed(designSel.slice(6))) used = false;
+        if (designSel.startsWith("label:") && labelFixed(getDoc(), designSel.slice(6))) used = false;
         else if (designSel.startsWith("label:")) { const g = groundShift(dx, dy); moveLabel(designSel.slice(6), g.x, g.y); }
         else movePicked(t, designSel, dx, dy, placedBox(el), W, H);
       } else used = false;
@@ -1215,7 +1231,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const picked = editing && designSel ? pickedOf(live, t, designSel) : null;
   const note = editing && designSel ? noteOf(live, t, designSel) : null;
   // (a phone: what a finger does with the piece picked, as far as it goes)
-  const still = !!designSel?.startsWith("label:") && labelFixed(designSel.slice(6));
+  const still = !!designSel?.startsWith("label:") && labelFixed(live, designSel.slice(6));
   const hint = framing && canFrame ? "Drag to pan" : picked ? [!still && "Drag it to move", picked.has.size && (still ? "Pull a corner to size it" : "a corner to size it"), picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
   return (
     <div className="absolute inset-0 z-20 bg-zinc-950 flex flex-col isolate overflow-clip" style={compact && !phonePage ? { paddingTop: topInset } : undefined} data-testid="map-designer">
@@ -1290,7 +1306,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
               dangerouslySetInnerHTML={{ __html: held ?? html }}
             />
             {editing && framing && canFrame && <style>{`[data-testid=design-page] [data-el="map"]{cursor:grab!important;touch-action:none}`}</style>}
-            {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}[data-testid=design-page] :is([data-label^="am:"],[data-label^="mando:"],[data-label^="dz:"],[data-label^="basket:"]){cursor:pointer}${designSel && !still ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
+            {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}[data-testid=design-page] :is([data-label^="basket:"],[data-gate]){cursor:pointer}${designSel && !still ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
             {editing && noLink.map((b, i) => (
               <div key={i} className="absolute pointer-events-none flex items-center justify-center" style={{ left: b.x * k, top: b.y * k, width: b.w * k, height: Math.min(b.h, b.w) * k }} data-testid="qr-no-link">
                 <span className="rounded-full bg-orange-500 text-zinc-950 text-[11px] font-bold px-2 py-0.5 shadow whitespace-nowrap">Add a link</span>

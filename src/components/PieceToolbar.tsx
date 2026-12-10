@@ -5,14 +5,15 @@
 // among what was added, then Reset, Duplicate and Hide or Delete. The same for the course map, tee
 // signs, hole pages and the scorecard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, Crop, Maximize, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, Crop, Maximize, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Spline, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { fontsIn } from "../lib/fontLoad";
 import { useCourse } from "../state/course";
 import { api, SERVER } from "../auth/api";
 import { useServerCourse } from "../auth/courses";
 import { ColorSwatches } from "./ColorSwatches";
 import { FontPicker } from "./FontPicker";
-import { sizeAllLike } from "./PageEditor";
+import { leaderAll, setLeader, sizeAllLike } from "./PageEditor";
+import { LeaderControls } from "./LeaderControls";
 import { HolePicker } from "./PrintPanel";
 import { Disc, SHEET, SheetFold, tileCls, useUnfold } from "./mobile/SheetFold";
 import { duplicatePicked, moreOf, orderOf, patchPicked, pickedOf, removePicked, reorderPicked, resetPicked, takeOpening, type TargetKey } from "./printouts";
@@ -87,7 +88,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
 }) {
   const doc = useCourse(c => c.doc);
   const p = pickedOf(doc, t, id);
-  const [pop, setPop] = useState<"link" | "opacity" | "more" | "order" | "holes" | "color" | "fill" | "font" | "size" | "arrange" | null>(null);
+  const [pop, setPop] = useState<"link" | "opacity" | "more" | "order" | "holes" | "color" | "fill" | "font" | "size" | "arrange" | "leader" | null>(null);
   const linkRef = useRef<HTMLInputElement>(null);
   useEffect(() => { onPanel?.(docked && !!pop); }, [docked, pop, onPanel]);
   // (a phone: what's unfolded under its tools, kept while it folds away)
@@ -106,7 +107,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   const bold = p.bold ?? (p.kind === "piece" ? drawn?.bold : undefined) ?? false;
   // (a pop-up: under its button; docked, in the short panel over the toolbar instead, see below)
   const float = (el: ReactNode) => (docked ? null : el);
-  const popAt = (w: string) => `absolute left-0 top-full mt-2 ${w} z-[80] glass ring-1 ring-white/15 rounded-[14px]`;
+  const popAt = (w: string) => `absolute left-0 top-full mt-2 ${w} z-[80] glass-solid ring-1 ring-white/15 rounded-[14px]`;
   const linkInput = <input ref={linkRef} aria-label="Link" placeholder="https://" className="w-full rounded-[10px] bg-white/[0.1] px-2.5 py-2 text-sm touch:text-base text-zinc-50 placeholder:text-zinc-500 focus:outline-none" value={p.url ?? ""} onChange={e => patchPicked(t, id, { url: e.target.value }, false)} onBlur={commit} onKeyDown={e => { if (e.key === "Enter") { commit(); setPop(null); } }} />;
   const linkBody = <>{linkInput}<PublicLinks onPick={url => { patchPicked(t, id, { url }); setPop(null); }} /></>;
   const opacityBody = (
@@ -155,6 +156,15 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   const colorBody = <ColorSwatches value={p.color ?? drawn?.color} onPick={(c, live) => patchPicked(t, id, { color: c }, !live)} onDone={commit} />;
   const fillBody = <ColorSwatches value={p.fill ?? drawn?.fill} onPick={(c, live) => patchPicked(t, id, { fill: c }, !live)} onDone={commit} none={p.fill ? { label: noPanel, on: () => { patchPicked(t, id, { fill: undefined }); setPop(null); } } : undefined} />;
   const hideable = p.removable || p.hideable !== false;
+  // (a mark moved off its spot: its leader line, its own or as every one is)
+  const lid = id.slice(6), lead = p.leader;
+  const leaderBody = lead && <>
+    <LeaderControls toggle="Show leader line" value={lead.set} onChange={(v, live) => setLeader(lid, v, !live)} onDone={commit} testid="piece-leader-menu" />
+    <div className="flex gap-1.5 mt-1">
+      <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => leaderAll(lid)} data-testid="piece-leader-all">Apply to all</button>
+      {lead.own && <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => setLeader(lid, { show: undefined, line: undefined, shape: undefined, end: undefined, color: undefined, width: undefined, opacity: undefined })} data-testid="piece-leader-reset">Reset</button>}
+    </div>
+  </>;
   const tools = (
     <>
       <span className="text-[12px] touch:text-[13px] font-semibold text-zinc-300 pl-1.5 pr-1 max-w-[130px] truncate shrink-0" data-testid="piece-name">{p.label}</span>
@@ -177,6 +187,12 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
           <button className={b} aria-label="Bigger" title="Bigger" onClick={() => onGrow(1.12)}><Plus size={15} /></button>
           {/* (sized apart from the rest of its kind: every one of them made this size) */}
           {p.allOf && <button className={`${b} px-2 text-[12px] font-semibold whitespace-nowrap`} title={`Make all ${p.allOf} this size`} aria-label={`Apply to all ${p.allOf}`} onClick={() => sizeAllLike(id.slice(6))} data-testid="piece-size-all">Apply to all</button>}
+        </span>
+      )}
+      {lead && (
+        <span className="relative shrink-0">
+          <button className={`${b} ${pop === "leader" ? "bg-white/[0.18]" : ""}`} aria-label="Leader line" title="Leader line" aria-pressed={pop === "leader"} onClick={() => setPop(pop === "leader" ? null : "leader")} data-testid="piece-leader"><Spline size={15} /></button>
+          {pop === "leader" && float(<div className={`${popAt("w-72")} p-3 max-h-[70vh] overflow-y-auto`}>{leaderBody}</div>)}
         </span>
       )}
       {(has.color || has.fill) && sep}
@@ -259,6 +275,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
         {sizeBody}
       </>],
       size: ["Size", sizeBody],
+      leader: ["Leader line", leaderBody],
       color: [has.color && has.fill ? "Colors" : has.color ? "Lettering color" : "Panel color", <>
         {has.color && <>{has.fill && <div className="text-[12px] text-zinc-400 mb-1.5">Lettering</div>}{colorBody}</>}
         {has.fill && <>{has.color && <div className="text-[12px] text-zinc-400 mt-3 mb-1.5">Panel</div>}{fillBody}</>}
@@ -302,6 +319,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
           {!framing?.on && has.url && tool("link", "Link", <Link2 size={19} />)}
           {!framing?.on && fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
           {!framing?.on && has.size && !fontish && size !== null && tool("size", "Size", <Scaling size={19} />)}
+          {!framing?.on && lead && tool("leader", "Leader line", <Spline size={19} />)}
           {!framing?.on && (has.color || has.fill) && tool("color", "Color", <Palette size={19} />)}
           {!framing?.on && arrange && tool("arrange", "Arrange", <BringToFront size={19} />)}
           {!framing?.on && extras && tool("more", "More", <MoreHorizontal size={19} />)}

@@ -5,7 +5,8 @@
 import { AMENITY_KINDS, generateId } from "../constants";
 import { PAPER } from "../lib/mapSvg";
 import { changeDoc, getDoc, useEditor } from "../state/course";
-import type { AmenityKind, CourseDoc, MapStyle, PageElementId, PageElementStyle, PageImage, PageText } from "../types";
+import type { AmenityKind, CourseDoc, Leader, MapStyle, PageElementId, PageElementStyle, PageImage, PageText } from "../types";
+import { leaderDiff, leaderKind, leaderOf } from "../lib/leaders";
 
 const BUILT_IN: { id: PageElementId; label: string }[] = [
   { id: "title", label: "Title" },
@@ -60,9 +61,17 @@ const ALL_AMENITIES: Partial<Record<AmenityKind, string>> = {
   practice: "practice baskets", shelter: "shelters", bridge: "bridges", firstaid: "first aid marks", picnic: "picnic tables", here: "\"You are here\" marks", grill: "grills",
   fitness: "fitness stations", flagpole: "flagpoles", light: "light poles", pole: "utility poles", bikerack: "bike racks", fountain: "fountains", gate: "gates"
 };
-/** Symbols, on what they mark: sized or hidden, never moved off it. */
-const FIXED = new Set(["am", "mando", "dz", "basket"]);
-export const labelFixed = (id: string) => FIXED.has(id.slice(0, id.indexOf(":")));
+/** Symbols that stay on what they mark (sized or hidden, never moved off it): a basket, where its
+ * throw line ends, and a gate, between its posts. */
+export const labelFixed = (doc: CourseDoc, id: string) => {
+  const k = id.slice(0, id.indexOf(":"));
+  if (k === "basket") return true;
+  if (k !== "mando") return false;
+  const m = doc.items.find(i => i.id === id.slice(6));
+  return m?.type === "mando" && !!m.pairId && doc.items.some(i => i.id === m.pairId);
+};
+/** A mark of one spot, with a leader line back to it once it's moved off. */
+export const labelLeads = (doc: CourseDoc, id: string) => leaderKind(id) && !labelFixed(doc, id);
 /** What kind a label or symbol is, for its kind's size: the start of its id (an amenity's: by what it is). */
 export const labelKind = (doc: CourseDoc, id: string) => {
   const k = id.slice(0, id.indexOf(":"));
@@ -80,10 +89,10 @@ export const labelSizeOf = (doc: CourseDoc, id: string) => {
 };
 type LabelAt = NonNullable<MapStyle["labelAt"]>[string];
 /** Nothing of its own left: none kept. */
-const emptyAt = (o: LabelAt) => !o.dx && !o.dy && !o.hidden && !o.placed && o.size === undefined;
+const emptyAt = (o: LabelAt) => !o.dx && !o.dy && !o.hidden && !o.placed && o.size === undefined && !o.leader;
 
 /** A label on the map moved by (dx, dy) feet on the ground, hidden, sized, or put back (null). */
-export const patchLabel = (id: string, patch: { dx?: number; dy?: number; hidden?: boolean; placed?: boolean; size?: number } | null) =>
+export const patchLabel = (id: string, patch: { dx?: number; dy?: number; hidden?: boolean; placed?: boolean; size?: number; leader?: Leader } | null) =>
   style(s => {
     const all = { ...s.labelAt };
     if (patch === null) delete all[id];
@@ -100,6 +109,23 @@ export const sizeLabel = (id: string, f: number) => {
   patchLabel(id, { size: Math.abs(own - 1) < 0.005 ? undefined : own });
 };
 /** Apply to all: every one of its kind at its size (theirs of their own let go). Baskets: Basket size. */
+/** A mark's own leader line changed (what's the map's: not kept as its own). */
+export const setLeader = (id: string, patch: Leader, history = true) =>
+  style(s => {
+    const all = { ...s.labelAt }, o = { ...(all[id] ?? { dx: 0, dy: 0 }) }, map = leaderOf(s.leaders);
+    const l: Leader = { ...o.leader, ...patch };
+    for (const k of Object.keys(l) as (keyof Leader)[]) if (l[k] === undefined || l[k] === map[k]) delete l[k];
+    if (Object.keys(l).length) o.leader = l; else delete o.leader;
+    if (emptyAt(o)) delete all[id]; else all[id] = o;
+    return { labelAt: Object.keys(all).length ? all : undefined };
+  }, history);
+/** Every leader line as this one is: the map's, none of their own. */
+export const leaderAll = (id: string) =>
+  style(s => {
+    const like = leaderOf(s.leaders, s.labelAt?.[id]?.leader), all = { ...s.labelAt };
+    for (const [k, v] of Object.entries(all)) if (v.leader) { const o = { ...v }; delete o.leader; if (emptyAt(o)) delete all[k]; else all[k] = o; }
+    return { labelAt: Object.keys(all).length ? all : undefined, leaders: leaderDiff(like) };
+  });
 export const sizeAllLike = (id: string) =>
   style(s => {
     const doc = getDoc(), kind = labelKind(doc, id), z = Math.round(labelSizeOf(doc, id).size * 1000) / 1000;

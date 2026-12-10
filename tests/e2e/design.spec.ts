@@ -1670,15 +1670,16 @@ test("the course map's page edited like Canva: pick, drag, size, style, hide; te
   expect((await course(page)).holes).toHaveLength(1);
 });
 
-plain("course map: each label and mark sized on its own or with its kind, marks kept on what they mark; Choose tees faded", () => {
+plain("course map: each label and mark sized on its own or with its kind, marks moved with leader lines, gates kept; Choose tees faded", () => {
   const doc = sample();
   const [h1] = doc.holes;
   const rest = createAmenity({ x: 200, y: 560 }, "restroom"), m = createMando({ x: 250, y: 520 }, h1.id);
   doc.items.push(rest, m);
   doc.style.amenityMarks = "all";
   const view = { cx: 300, cy: 450, rotation: 0, scale: 1.5, width: 900, height: 700 };
-  const draw = (s: Partial<typeof doc.style>) => { const d = { ...doc, style: { ...doc.style, ...s } }; return renderMapLayers(d, view, { stats: d.holes.map(h => holeStats(d, h)), contours: null, hillshade: null, textScale: 1, fontFamily: d.style.font, labelAt: d.style.labelAt ?? {}, sizes: d.style.sizes }, "t").svg; };
+  const draw = (s: Partial<typeof doc.style>) => { const d = { ...doc, style: { ...doc.style, ...s } }; return renderMapLayers(d, view, { stats: d.holes.map(h => holeStats(d, h)), contours: null, hillshade: null, textScale: 1, fontFamily: d.style.font, labelAt: d.style.labelAt ?? {}, sizes: d.style.sizes, leaders: d.style.leaders }, "t").svg; };
   const group = (svg: string, id: string) => { const i = svg.indexOf(`data-label="${id}"`); return i < 0 ? "" : svg.slice(i, i + 160); };
+  const leader = (svg: string, id: string) => { const i = svg.indexOf(`<g data-leader="${id}">`); return i < 0 ? null : (/^<g data-leader="[^"]*">((?:<g[^>]*>(?:(?!<\/g>).)*<\/g>)?)<\/g>/.exec(svg.slice(i))?.[1] ?? null); };
   // Nothing sized: drawn as before, each mark there to be picked
   const before = draw({});
   plainExpect(before).not.toMatch(/data-label="[^"]*"><g transform="translate\([^)]*\) scale\(/);
@@ -1688,8 +1689,22 @@ plain("course map: each label and mark sized on its own or with its kind, marks 
   plainExpect(group(draw({ labelAt: { [`num:${h1.id}`]: { dx: 0, dy: 0, size: 1.5 } } }), `num:${h1.id}`)).toContain("scale(1.5)");
   plainExpect(group(draw({ labelAt: { [`num:${h1.id}`]: { dx: 0, dy: 0, size: 1.5 } }, sizes: { num: 2 } }), `num:${h1.id}`)).toContain("scale(3)");
   plainExpect(group(draw({ sizes: { "am:restroom": 1.25 } }), `am:${rest.id}`)).toContain("scale(1.25)");
-  // (a mark is never moved off what it marks)
-  plainExpect(group(draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40 } } }), `am:${rest.id}`)).toBe(group(before, `am:${rest.id}`));
+  // A mark moved off its spot: drawn where it's put, a leader line back to the spot; on it, none
+  plainExpect(leader(before, `am:${rest.id}`)).toBe("");
+  const off = draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40 } } });
+  plainExpect(group(off, `am:${rest.id}`)).not.toBe(group(before, `am:${rest.id}`));
+  plainExpect(leader(off, `am:${rest.id}`)).toMatch(/stroke-dasharray="0\.01 [\d.]+" stroke-linecap="round"/);
+  plainExpect(leader(off, `am:${rest.id}`)).toContain("<circle");
+  plainExpect(off.indexOf(`data-leader="am:${rest.id}"`)).toBeLessThan(off.indexOf(`data-label="am:${rest.id}"`));
+  // (its own settings over every one's; off for all, none drawn)
+  const own = draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40, leader: { line: "dashed", shape: "elbow", end: "arrow" } } } });
+  plainExpect(leader(own, `am:${rest.id}`)).toMatch(/stroke-linecap="butt"/);
+  plainExpect(leader(own, `am:${rest.id}`)).toMatch(/d="M[\d.]+ [\d.]+H[\d.]+V[\d.]+"/);
+  plainExpect(leader(own, `am:${rest.id}`)).toMatch(/Z"/);
+  plainExpect(leader(draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40 } }, leaders: { show: false } }), `am:${rest.id}`)).toBe("");
+  plainExpect(leader(draw({ labelAt: { [`mando:${m.id}`]: { dx: -30, dy: 0 } } }), `mando:${m.id}`)).toContain("<path");
+  // (sized only, it stays on its spot: older maps unchanged)
+  plainExpect(group(draw({ labelAt: { [`am:${rest.id}`]: { size: 1 } as never } }), `am:${rest.id}`)).toBe(group(before, `am:${rest.id}`));
   // A gate sized: each post where it stands, only drawn bigger
   const g1 = createMando({ x: 330, y: 380 }, h1.id), g2 = createMando({ x: 350, y: 380 }, h1.id);
   g1.pairId = g2.id; g2.pairId = g1.id;
@@ -1700,6 +1715,9 @@ plain("course map: each label and mark sized on its own or with its kind, marks 
   plainExpect(small).toHaveLength(2);
   plainExpect(big.map(q => [q[0], q[1]])).toEqual(small.map(q => [q[0], q[1]]));
   plainExpect(big[0][2]).toBeCloseTo(small[0][2] * 2, 1);
+  // (a gate is never moved off its posts)
+  plainExpect(posts(draw({ labelAt: { [gid]: { dx: 40, dy: 40 } } }))).toEqual(small);
+  plainExpect(draw({ labelAt: { [gid]: { dx: 40, dy: 40 } } })).not.toContain(`data-leader="${gid}"`);
   // Choose tees with Alternates faded: the tees picked faded, the rest left out
   doc.items.push(createTee(h1.id, { x: 160, y: 620 }, "red"), createTee(h1.id, { x: 250, y: 500 }, "white"));
   const shown = otherTeesAs(doc, doc.layouts[0], { mode: "faded", colors: ["white"] });
@@ -1744,6 +1762,59 @@ test("course map: a hole number and a basket sized on the page, Apply to all; a 
   await page.getByTestId("piece-size-all").click();
   await expect.poll(async () => (await style()).basketSize ?? 1).toBeLessThan(1);
   expect((await style()).labelAt?.[id]).toBeUndefined();
+});
+
+test("course map: a trash can dragged off its spot, a leader line back to it; its own look, Apply to all, every one's", async ({ page }) => {
+  await blankCourse(page);
+  await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__dgEditor().set({ amenityKind: "trash" });
+    w.__dgActions.placeAt("add-amenity", { x: 470, y: 660 });
+    w.__dgActions.select(null);
+  });
+  const trash = (await course(page)).items.find((i: any) => i.type === "amenity");
+  const id = `am:${trash.id}`;
+  await page.getByRole("button", { name: "3 Map" }).click();
+  const style = async () => (await course(page)).style;
+  const mark = page.getByTestId("design-page").locator(`[data-label="${id}"]`);
+  const line = page.getByTestId("design-page").locator(`[data-leader="${id}"]`);
+  await expect(mark).toBeVisible();
+  await expect(line.locator("path")).toHaveCount(0);
+  // Picked, then dragged: it moves, and the leader line follows it as it goes
+  await mark.click();
+  await expect(page.getByTestId("piece-leader")).toHaveCount(0);
+  const b = (await mark.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 90, b.y + b.height / 2 - 70, { steps: 8 });
+  await expect(line.locator("path")).toHaveCount(2);
+  await page.mouse.up();
+  await expect.poll(async () => Math.hypot((await style()).labelAt?.[id]?.dx ?? 0, (await style()).labelAt?.[id]?.dy ?? 0)).toBeGreaterThan(10);
+  await expect(line.locator("path")).toHaveCount(2);
+  // Its own look
+  await page.getByTestId("piece-leader").click();
+  const menu = page.getByTestId("piece-leader-menu");
+  await menu.getByRole("radio", { name: "Dashed" }).click();
+  await menu.getByRole("radio", { name: "Arrow" }).click();
+  await expect.poll(async () => (await style()).labelAt?.[id]?.leader).toEqual({ line: "dashed", end: "arrow" });
+  await expect(page.getByTestId("piece-leader-reset")).toBeVisible();
+  // Apply to all: every one's, none of its own
+  await page.getByTestId("piece-leader-all").click();
+  await expect.poll(async () => (await style()).leaders).toEqual({ line: "dashed", end: "arrow" });
+  expect((await style()).labelAt?.[id]?.leader).toBeUndefined();
+  await expect(page.getByTestId("piece-leader-reset")).toHaveCount(0);
+  // Every one's, from Marks: off
+  await page.keyboard.press("Escape");
+  await page.getByTestId("page-tool-amenity-marks").click();
+  await page.getByTestId("map-leaders").getByText("Leader lines").click();
+  await expect.poll(async () => (await style()).leaders?.show).toBe(false);
+  await expect(line.locator("path")).toHaveCount(0);
+  // (Reset puts the mark back on its spot)
+  await mark.click();
+  await page.getByTestId("piece-reset").click();
+  await expect.poll(async () => (await style()).labelAt?.[id]).toBeUndefined();
 });
 
 test("the map stays put on the Design page; its labels are dragged, hidden and put back", async ({ page }) => {

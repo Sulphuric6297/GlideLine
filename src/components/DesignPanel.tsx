@@ -1,5 +1,5 @@
 // The Design step's controls: how the printed map looks (its style, colors, title block, what shows).
-import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
+import { ArrowRight, Ban, FileText, Hash, ListTree, MapPin, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
 import { ApplyToHoles } from "./ApplyToHoles";
 import { bestRotation } from "../lib/mapSvg";
 import { BasketPick } from "./BasketPick";
@@ -25,6 +25,8 @@ import { FontPicker } from "./FontPicker";
 import { ColorInput } from "./ColorSwatches";
 import { SHOW_EVENT } from "./showSetting";
 import { fontsIn } from "../lib/fontLoad";
+import { leaderDiff, leaderOf } from "../lib/leaders";
+import { LeaderControls } from "./LeaderControls";
 
 export const setStyle = (patch: Partial<MapStyle>, history = true) => {
   // View only: the look changes on this screen (sun, landscape…), never saved
@@ -257,7 +259,7 @@ export function PrintLines({ t, lines, own, back, throwLines, onLines }: { t: "s
 
 /** The course map's tools: one row, one part of its panel open at a time (as a phone has them). */
 const MAP_TOOLS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "map-style", label: "Style", icon: Palette }, { id: "drawn-on-map", label: "Lines", icon: PenLine }, { id: "fold-title", label: "Lettering", icon: Type },
+  { id: "map-style", label: "Style", icon: Palette }, { id: "drawn-on-map", label: "Lines", icon: PenLine }, { id: "amenity-marks", label: "Marks", icon: MapPin }, { id: "fold-title", label: "Lettering", icon: Type },
   { id: "fold-paper", label: "Paper", icon: FileText }, { id: "print-add", label: "Add", icon: Plus }, { id: "print-layers", label: "Layers", icon: ListTree }
 ];
 /** Which of the course map's tools is open (the whole panel's: none while a phone opens one). */
@@ -302,7 +304,7 @@ const ToolTitle = ({ help }: { help?: string }) => {
   if (!t) return null;
   return <h3 className="px-4 pt-3 -mb-2 text-xs font-semibold text-zinc-400 flex items-center gap-1.5">{t.label}{help && <HelpLink topic={help} label={t.label} />}</h3>;
 };
-const TOOL_HELP: Record<string, string> = { "map-style": "map-style", "drawn-on-map": "drawn-on-map", "fold-title": "lettering", "fold-paper": "paper", "print-add": "printout-editing", "print-layers": "printout-editing" };
+const TOOL_HELP: Record<string, string> = { "map-style": "map-style", "drawn-on-map": "drawn-on-map", "amenity-marks": "amenities", "fold-title": "lettering", "fold-paper": "paper", "print-add": "printout-editing", "print-layers": "printout-editing" };
 
 export function DesignPanel() {
   const doc = useCourse(s => s.doc);
@@ -335,6 +337,9 @@ export function DesignPanel() {
         <Segmented label="Amenity marks" value={s.amenityMarks ?? "comforts"} onChange={v => setStyle({ amenityMarks: v === "comforts" ? undefined : v })}
           options={[{ value: "essentials", label: "Essentials" }, { value: "comforts", label: "+ Comforts" }, { value: "all", label: "Everything" }]} />
         <p className="text-[11.5px] text-zinc-400 mt-1.5 leading-snug">{s.amenityMarks === "essentials" ? "Parking, restrooms, water, the map board and the practice basket." : s.amenityMarks === "all" ? "A sign for every amenity, poles and lights too." : "Essentials, and benches, tables and trash cans near the holes, where there's room."} Poles, lights and gates are drawn as what they are.</p>
+        <div className="mt-3 pt-3 border-t border-white/10">
+          <LeaderControls toggle="Leader lines" value={leaderOf(s.leaders)} onChange={(v, live) => setStyle({ leaders: leaderDiff({ ...s.leaders, ...v }) }, !live)} onDone={() => useCourse.getState().commit()} testid="map-leaders" />
+        </div>
       </Section>
       {/* (the course name's font is on the General tab: it goes on every printout) */}
       <Fold title={<span className="flex items-center gap-1.5">Lettering <HelpLink topic="lettering" label="Lettering" /></span>} testid="fold-title">

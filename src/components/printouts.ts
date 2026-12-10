@@ -12,7 +12,8 @@ import { followName, keepsItsSize, keepsItsTurn, sizedPlace, type Extra, type Pl
 import { autoRules, hiddenAtFirst, isSheet, scorecardPlace, signOf, STAT_WORDS, type SignSize } from "../lib/teeSign";
 import { changeDoc, getDoc, updateHole, useEditor } from "../state/course";
 import type { CourseDoc, PrintExtra, SignPart } from "../types";
-import { duplicateDesignSel, elementOf, elementLabel, isShown, labelKindAll, labelSizeOf, moveDesignEl, patchImage, patchLabel, patchPage, patchText, removeDesignSel, setShown, sizeDesignEl } from "./PageEditor";
+import { leaderOf, type LeaderSet } from "../lib/leaders";
+import { duplicateDesignSel, elementOf, elementLabel, isShown, labelKindAll, labelLeads, labelSizeOf, moveDesignEl, patchImage, patchLabel, patchPage, patchText, removeDesignSel, setShown, sizeDesignEl } from "./PageEditor";
 
 export type TargetKey = "map" | "sign" | "page" | "card";
 type Box = { x: number; y: number; w: number; h: number };
@@ -47,6 +48,8 @@ export type Picked = {
   /** A label or symbol on the course map sized apart from its kind: every one of its kind, said
    * (Apply to all hole numbers). */
   allOf?: string;
+  /** A mark moved off its spot: its leader line's settings (`own`: what's its own). */
+  leader?: { set: LeaderSet; own: boolean };
   /** It can have a font, lettering color, panel color (each settable even when unset)... */
   has: { font: boolean; color: boolean; fill: boolean; bold: boolean; italic: boolean; align: boolean; text: boolean; url: boolean; opacity: boolean; size: boolean; turn: boolean; holes: boolean };
   /** Delete takes it away (what was added) rather than hiding it. */
@@ -312,8 +315,9 @@ export const pickedOf = (doc: CourseDoc, t: TargetKey, id: string): Picked | nul
     const e = elementOf(doc, id);
     if (!e) return null;
     if (e.kind === "label") {
-      const z = labelSizeOf(doc, e.id);
-      return { label: elementLabel(doc, id), kind: "label", scale: z.size, allOf: Math.abs(z.own - 1) > 0.005 ? labelKindAll(doc, e.id) : undefined, has: { ...none, size: true, opacity: false, turn: false }, removable: false, duplicable: false, changed: !!doc.style.labelAt?.[e.id], inherit: LABELS_FONT, lines: false };
+      const z = labelSizeOf(doc, e.id), at = doc.style.labelAt?.[e.id];
+      const leader = labelLeads(doc, e.id) && at && (at.dx || at.dy) ? { set: leaderOf(doc.style.leaders, at.leader), own: !!at.leader } : undefined;
+      return { label: elementLabel(doc, id), kind: "label", scale: z.size, allOf: Math.abs(z.own - 1) > 0.005 ? labelKindAll(doc, e.id) : undefined, leader, has: { ...none, size: true, opacity: false, turn: false }, removable: false, duplicable: false, changed: !!doc.style.labelAt?.[e.id], inherit: LABELS_FONT, lines: false };
     }
     if (e.kind === "text") {
       const x = e.text;
