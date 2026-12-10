@@ -86,6 +86,7 @@ export interface Leader {
   line?: "dotted" | "dashed" | "solid";
   shape?: "straight" | "curved" | "elbow";
   end?: "none" | "circle" | "arrow";
+  /** "": the labels' ink (a mark's own, over every one's color). */
   color?: string;
   width?: number;
   opacity?: number;

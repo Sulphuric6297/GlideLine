@@ -114,7 +114,8 @@ export const setLeader = (id: string, patch: Leader, history = true) =>
   style(s => {
     const all = { ...s.labelAt }, o = { ...(all[id] ?? { dx: 0, dy: 0 }) }, map = leaderOf(s.leaders);
     const l: Leader = { ...o.leader, ...patch };
-    for (const k of Object.keys(l) as (keyof Leader)[]) if (l[k] === undefined || l[k] === map[k]) delete l[k];
+    // (its color "": the labels' ink, wherever every one's has a color)
+    for (const k of Object.keys(l) as (keyof Leader)[]) if (l[k] === undefined || l[k] === map[k] || (k === "color" && l[k] === "" && !map.color)) delete l[k];
     if (Object.keys(l).length) o.leader = l; else delete o.leader;
     if (emptyAt(o)) delete all[id]; else all[id] = o;
     return { labelAt: Object.keys(all).length ? all : undefined };

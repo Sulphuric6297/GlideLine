@@ -159,7 +159,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   // (a mark moved off its spot: its leader line, its own or as every one is)
   const lid = id.slice(6), lead = p.leader;
   const leaderBody = lead && <>
-    <LeaderControls toggle="Show leader line" value={lead.set} onChange={(v, live) => setLeader(lid, v, !live)} onDone={commit} testid="piece-leader-menu" />
+    <LeaderControls toggle="Show leader line" value={lead.set} onChange={(v, live) => setLeader(lid, "color" in v && !v.color ? { color: "" } : v, !live)} onDone={commit} testid="piece-leader-menu" />
     <div className="flex gap-1.5 mt-1">
       <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => leaderAll(lid)} data-testid="piece-leader-all">Apply to all</button>
       {lead.own && <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => setLeader(lid, { show: undefined, line: undefined, shape: undefined, end: undefined, color: undefined, width: undefined, opacity: undefined })} data-testid="piece-leader-reset">Reset</button>}

@@ -1678,7 +1678,7 @@ plain("course map: each label and mark sized on its own or with its kind, marks 
   doc.style.amenityMarks = "all";
   const view = { cx: 300, cy: 450, rotation: 0, scale: 1.5, width: 900, height: 700 };
   const draw = (s: Partial<typeof doc.style>) => { const d = { ...doc, style: { ...doc.style, ...s } }; return renderMapLayers(d, view, { stats: d.holes.map(h => holeStats(d, h)), contours: null, hillshade: null, textScale: 1, fontFamily: d.style.font, labelAt: d.style.labelAt ?? {}, sizes: d.style.sizes, leaders: d.style.leaders }, "t").svg; };
-  const group = (svg: string, id: string) => { const i = svg.indexOf(`data-label="${id}"`); return i < 0 ? "" : svg.slice(i, i + 160); };
+  const group = (svg: string, id: string) => { const i = svg.indexOf(`data-label="${id}"`); return i < 0 ? "" : svg.slice(i, svg.indexOf(">", i) + 160); };
   const leader = (svg: string, id: string) => { const i = svg.indexOf(`<g data-leader="${id}">`); return i < 0 ? null : (/^<g data-leader="[^"]*">((?:<g[^>]*>(?:(?!<\/g>).)*<\/g>)?)<\/g>/.exec(svg.slice(i))?.[1] ?? null); };
   // Nothing sized: drawn as before, each mark there to be picked
   const before = draw({});
@@ -1702,6 +1702,8 @@ plain("course map: each label and mark sized on its own or with its kind, marks 
   plainExpect(leader(own, `am:${rest.id}`)).toMatch(/d="M[\d.]+ [\d.]+H[\d.]+V[\d.]+"/);
   plainExpect(leader(own, `am:${rest.id}`)).toMatch(/Z"/);
   plainExpect(leader(draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40 } }, leaders: { show: false } }), `am:${rest.id}`)).toBe("");
+  // (just off its spot, too close for a line: none, never one running back through the mark)
+  plainExpect(leader(draw({ labelAt: { [`am:${rest.id}`]: { dx: 3, dy: 3, leader: { end: "arrow", width: 3 } } } }), `am:${rest.id}`)).toBe("");
   plainExpect(leader(draw({ labelAt: { [`mando:${m.id}`]: { dx: -30, dy: 0 } } }), `mando:${m.id}`)).toContain("<path");
   // (sized only, it stays on its spot: older maps unchanged)
   plainExpect(group(draw({ labelAt: { [`am:${rest.id}`]: { size: 1 } as never } }), `am:${rest.id}`)).toBe(group(before, `am:${rest.id}`));

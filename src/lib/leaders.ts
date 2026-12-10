@@ -29,7 +29,10 @@ export const leaderSvg = (from: P, to: P, r: number, L: LeaderSet & { color: str
   const gap = (ux: number, uy: number) => (L.square ? r / Math.max(Math.abs(ux), Math.abs(uy), 1e-6) : r) + 1.2 * ts;
   const head = L.end === "arrow" ? Math.max(3.6 * ts, 3.4 * w) : 0;
   let path: string, dir: P;
-  if (L.shape === "elbow" && Math.abs(dx) > r && Math.abs(dy) > r) {
+  // (too close for a line after the gap at the mark and the arrowhead: none)
+  const pull = head * 0.85, room = 2 * ts;
+  if (d - gap(dx / d, dy / d) - pull < room) return "";
+  if (L.shape === "elbow" && Math.abs(dx) > gap(1, 0) + room && Math.abs(dy) > pull + room) {
     // (across from the mark, then straight up or down to the spot, as a map's callout)
     const sx = Math.sign(dx), sy = Math.sign(dy), s = { x: from.x + sx * gap(1, 0), y: from.y };
     dir = { x: 0, y: sy };

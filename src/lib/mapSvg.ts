@@ -1198,7 +1198,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     const z = sizeOf(id, o.kind), body = o.self ? draw(q, z) : Math.abs(z - 1) > 1e-4 ? `<g transform="translate(${n(q.x)} ${n(q.y)}) scale(${n4(z)}) translate(${n(-q.x)} ${n(-q.y)})">${draw(q, 1)}</g>` : draw(q, 1);
     let attrs = o.attrs ?? "";
     if (o.lead) {
-      const own = moved?.[id], L = { ...leaderOf(layers.leaders, own?.leader), color: leaderOf(layers.leaders, own?.leader).color ?? pal.label, halo: pal.labelHalo, square: o.lead.square }, r = o.lead.r * z;
+      const own = moved?.[id], L = { ...leaderOf(layers.leaders, own?.leader), color: leaderOf(layers.leaders, own?.leader).color || pal.label, halo: pal.labelHalo, square: o.lead.square }, r = o.lead.r * z;
       const line = own && (own.dx || own.dy) ? leaderSvg(q, o.lead.at, r, L, ts) : "";
       // (on the page: a place for it, and how to draw it there as the mark is dragged)
       if (moved) {
@@ -1474,9 +1474,8 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       for (let ring = 1; !at && ring <= 3; ring++) for (let k2 = 0; k2 < 12 && !at; k2++) { const ang = (k2 / 12) * Math.PI * 2, d = ring * 6.5 * ts, q = { x: p.x + Math.cos(ang) * d, y: p.y + Math.sin(ang) * d }; if (free(q)) at = q; }
       if (!at) { if (w.rank >= 0) continue; at = p; }
       placed.push({ a: w.a, p: at, n: 1 });
-      // (moved off its spot by hand: the spot left for the others)
-      const own = moved?.[`am:${w.a.id}`];
-      if (!own?.hidden && !own?.dx && !own?.dy) taken.push({ p: at, r: 6.5 * ts * sizeOf(`am:${w.a.id}`, `am:${w.a.kind}`) });
+      // (moved off its spot by hand, its spot is still kept: the others stay where they were)
+      if (!moved?.[`am:${w.a.id}`]?.hidden) taken.push({ p: at, r: 6.5 * ts * sizeOf(`am:${w.a.id}`, `am:${w.a.kind}`) });
     }
     for (const q of placed) label(`am:${q.a.id}`, q.p, at => amenitySymbol(q.a.kind, at, 0.85 * ts) + (q.n > 1 ? `<g data-symbol="count"><circle cx="${n(at.x + 6.2 * ts)}" cy="${n(at.y - 6.2 * ts)}" r="${n(3.6 * ts)}" fill="#1b1d1a" stroke="#ffffff" stroke-width="${n(0.6 * ts)}"/><text x="${n(at.x + 6.2 * ts)}" y="${n(at.y - 6.2 * ts + 1.6 * ts)}" text-anchor="middle" font-size="${n(4.6 * ts)}" font-weight="800" fill="#ffffff" font-family="system-ui,sans-serif">${q.n}</text></g>` : ""), { kind: `am:${q.a.kind}`, lead: { at: toScreen(q.a), r: 6.6 * 0.85 * ts, square: true } });
   }
