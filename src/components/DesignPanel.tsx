@@ -4,6 +4,7 @@ import { ApplyToHoles } from "./ApplyToHoles";
 import { bestRotation } from "../lib/mapSvg";
 import { BasketPick } from "./BasketPick";
 import { PrintLook } from "./PrintLook";
+import { HoleFrame } from "./HoleFrame";
 import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
@@ -183,7 +184,7 @@ function TeeSignSettings() {
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
-  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
+  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined || sg.frame !== undefined);
   const reset = forHole
     ? null
     : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
@@ -421,8 +422,8 @@ export function DesignPanel() {
         </>
       )}
       {tab === "map" && (sel?.startsWith("hole:") && whole ? <HolePanel holeId={sel.slice(5)} /> : whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
-      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
-      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><HoleFrame t="sign" /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><HoleFrame t="page" /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
       {tab === "scorecard" && <PrintPanel t="card" top={<ScorecardSettings />}>{toGeneral}</PrintPanel>}
       <WholePanelOnly>
         <div className="px-4 py-3">

@@ -5,7 +5,7 @@
 // among what was added, then Reset, Duplicate and Hide or Delete. The same for the course map, tee
 // signs, hole pages and the scorecard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Trash2, Type, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, Crop, Maximize, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { fontsIn } from "../lib/fontLoad";
 import { useCourse } from "../state/course";
 import { api, SERVER } from "../auth/api";
@@ -16,11 +16,16 @@ import { HolePicker } from "./PrintPanel";
 import { Disc, SHEET, SheetFold, tileCls, useUnfold } from "./mobile/SheetFold";
 import { duplicatePicked, moreOf, orderOf, patchPicked, pickedOf, removePicked, reorderPicked, resetPicked, takeOpening, type TargetKey } from "./printouts";
 
+import type { MapFrame } from "../types";
+
 const commit = () => useCourse.getState().commit();
 
 /** How the picked piece is drawn on the page right now (the editor reads it off the page): its
  * lettering's color and weight, its panel's color, and whether it has lettering or a panel at all. */
 export type Drawn = { color?: string; fill?: string; bold?: boolean; text: boolean; panel: boolean };
+
+/** The zoom `f` times closer, kept between half and four times the fit (about 100%: just fitting). */
+const zoomTo = (fr: MapFrame, f: number) => { const z = Math.min(4, Math.max(0.5, (fr.zoom ?? 1) * f)); return Math.abs(z - 1) < 0.02 ? undefined : z; };
 
 /** A color's button: the lettering's (an A over its color) or the panel's (a square of it). */
 function Swatch({ value, label, icon, on, onClick }: { value: string; label: string; icon: "letters" | "panel"; on: boolean; onClick: () => void }) {
@@ -59,7 +64,11 @@ function SizeSlider({ pt, scale, onGrow, onGrowLive }: { pt?: number; scale?: nu
   );
 }
 
-export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditText, onDone, onPanel, docked = false, drawn }: {
+/** A tee sign's or hole page's hole picture: sliding and zooming the map in its frame (on: a drag on
+ * it slides the map, the wheel zooms it), its zoom, and back to fitting. */
+export type Framing = { on: boolean; set: (on: boolean) => void; frame: MapFrame; reframe: (p: Partial<MapFrame>, history?: boolean) => void };
+
+export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditText, onDone, onPanel, docked = false, drawn, framing }: {
   t: TargetKey;
   id: string;
   /** Bigger or smaller by `f` (about its middle). */
@@ -73,6 +82,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   onPanel?: (open: boolean) => void;
   docked?: boolean;
   drawn?: Drawn;
+  framing?: Framing;
 }) {
   const doc = useCourse(c => c.doc);
   const p = pickedOf(doc, t, id);
@@ -147,8 +157,19 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   const tools = (
     <>
       <span className="text-[12px] touch:text-[13px] font-semibold text-zinc-300 pl-1.5 pr-1 max-w-[130px] truncate shrink-0" data-testid="piece-name">{p.label}</span>
+      {framing && (
+        <span className="flex items-center shrink-0" data-testid="piece-framing">
+          <button className={`${b} px-2 text-[12px] font-semibold ${framing.on ? "bg-orange-400 text-zinc-950 hover:bg-orange-300" : ""}`} aria-pressed={framing.on} title="Slide and zoom the map in its frame (or double-click it)" onClick={() => framing.set(!framing.on)} data-testid="piece-frame"><Crop size={14} />Slide and zoom</button>
+          {framing.on && <>
+            <button className={b} aria-label="Zoom the map out" title="Zoom the map out (or the wheel)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.15) })} data-testid="piece-frame-out"><ZoomOut size={15} /></button>
+            <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[42px] text-center" data-testid="piece-frame-zoom">{Math.round((framing.frame.zoom ?? 1) * 100)}%</span>
+            <button className={b} aria-label="Zoom the map in" title="Zoom the map in (or the wheel)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1.15) })} data-testid="piece-frame-in"><ZoomIn size={15} /></button>
+            <button className={b} aria-label="Fit" title="Fit the hole in its frame again" disabled={!framing.frame.zoom && !framing.frame.x && !framing.frame.y} onClick={() => framing.reframe({ zoom: undefined, x: undefined, y: undefined })} data-testid="piece-frame-fit"><Maximize size={14} /></button>
+          </>}
+        </span>
+      )}
       {has.font && <div className="shrink-0"><FontPicker compact label="Font" value={p.font} inherit={p.inherit} onPick={f => patchPicked(t, id, { font: f })} onPreview={onPreviewFont} used={fontsIn(doc)} testid="piece-font" /></div>}
-      {has.size && size !== null && (
+      {has.size && size !== null && !framing?.on && (
         <span className="flex items-center shrink-0" data-testid="piece-size">
           <button className={b} aria-label="Smaller" title="Smaller" onClick={() => onGrow(1 / 1.12)}><Minus size={15} /></button>
           <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[38px] text-center">{size}</span>
@@ -254,7 +275,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
     const shownPanel = shownKey ? panels[shownKey] ?? null : null;
     const tool = (key: string, label: string, icon: ReactNode, onClick?: () => void) => (
       <button key={key} onClick={onClick ?? (() => { setPop(pop === key ? null : (key as typeof pop)); if (key === "link") setTimeout(() => linkRef.current?.focus(), 0); })} aria-pressed={onClick ? undefined : pop === key} data-testid={`piece-tool-${key}`}
-        className={tileCls(pop === key).replace("min-w-[58px]", "min-w-[46px]")}>
+        className={tileCls(pop === key).replace("min-w-[58px]", "min-w-[46px]").replace("flex-1", "flex-auto")}>
         <Disc on={!onClick && pop === key}>{icon}</Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">{label}</span>
       </button>
     );
@@ -262,13 +283,22 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
       <div className={SHEET} onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} data-testid="piece-sheet">
         <div className="flex items-center gap-1 px-2 pt-2.5 pb-2" data-page-bar data-testid="piece-toolbar" role="toolbar" aria-label={`${p.label} settings`}>
           <button className="shrink-0 min-w-[56px] h-[54px] px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 bg-orange-500 text-zinc-950 shadow-lg shadow-orange-900/40 active:bg-orange-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" onClick={onDone} aria-label="Done" data-testid="piece-done"><Check size={20} strokeWidth={2.6} /><span className="text-[11px] leading-none font-bold">Done</span></button>
-          {has.text && tool("words", "Words", <Pencil size={19} />, onEditText)}
-          {has.url && tool("link", "Link", <Link2 size={19} />)}
-          {fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
-          {has.size && !fontish && size !== null && tool("size", "Size", <Scaling size={19} />)}
-          {(has.color || has.fill) && tool("color", "Color", <Palette size={19} />)}
-          {arrange && tool("arrange", "Arrange", <BringToFront size={19} />)}
-          {extras && tool("more", "More", <MoreHorizontal size={19} />)}
+          {framing && (
+            <button onClick={() => framing.set(!framing.on)} aria-pressed={framing.on} data-testid="piece-tool-frame" className={tileCls(framing.on).replace("min-w-[58px]", "min-w-[46px]").replace("flex-1", "flex-auto")}>
+              <Disc on={framing.on}><Crop size={19} /></Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">Slide and zoom</span>
+            </button>
+          )}
+          {/* (sliding: the map zoomed in its frame, or fitted again; a drag slides it) */}
+          {framing?.on && tool("frame-out", "Zoom out", <ZoomOut size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.25) }))}
+          {framing?.on && tool("frame-in", "Zoom in", <ZoomIn size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1.25) }))}
+          {framing?.on && tool("frame-fit", "Fit", <Maximize size={19} />, () => framing.reframe({ zoom: undefined, x: undefined, y: undefined }))}
+          {!framing?.on && has.text && tool("words", "Words", <Pencil size={19} />, onEditText)}
+          {!framing?.on && has.url && tool("link", "Link", <Link2 size={19} />)}
+          {!framing?.on && fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
+          {!framing?.on && has.size && !fontish && size !== null && tool("size", "Size", <Scaling size={19} />)}
+          {!framing?.on && (has.color || has.fill) && tool("color", "Color", <Palette size={19} />)}
+          {!framing?.on && arrange && tool("arrange", "Arrange", <BringToFront size={19} />)}
+          {!framing?.on && extras && tool("more", "More", <MoreHorizontal size={19} />)}
         </div>
         {/* (unfolding under its tools, as the page's tools do) */}
         {shownPanel && <SheetFold unfolded={unfolded && pop === shownKey} title={shownPanel[0]} onClose={() => setPop(null)} testid="piece-panel" closeTestid="piece-panel-done"><div className="px-3 pt-1">{shownPanel[1]}</div></SheetFold>}

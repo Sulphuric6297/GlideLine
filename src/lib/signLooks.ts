@@ -57,7 +57,7 @@ export const renderTrailhead = (doc: CourseDoc, holeId: string, size: SignSize, 
   const clip = `thmap${holeId.slice(-4)}`;
   at = parts.length;
   parts.push(`<rect x="${n(mapBox.x)}" data-fill="1" y="${n(mapBox.y)}" width="${n(mapBox.w)}" height="${n(mapBox.h)}" rx="${n(20 * u)}" fill="${cream}"/>`);
-  parts.push(`<clipPath id="${clip}"><rect x="${n(inner.x)}" y="${n(inner.y)}" width="${n(inner.w)}" height="${n(inner.h)}" rx="${n(13 * u)}"/></clipPath><g clip-path="url(#${clip})" data-part="hole-map"><g transform="translate(${n(inner.x)} ${n(inner.y)})">${map.svg}</g></g>`);
+  parts.push(`<clipPath id="${clip}"><rect x="${n(inner.x)}" y="${n(inner.y)}" width="${n(inner.w)}" height="${n(inner.h)}" rx="${n(13 * u)}"/></clipPath><g clip-path="url(#${clip})" data-part="hole-map"><g data-frame="${n(inner.w)},${n(inner.h)}" transform="translate(${n(inner.x)} ${n(inner.y)})">${map.svg}</g></g>`);
   P.group(parts, at, "map");
   if (show("north")) parts.push(P.wrap("north", `<g transform="translate(${n(inner.x + inner.w - 30 * u)} ${n(inner.y + 34 * u)}) rotate(${n(-map.rotation)})">${northArrow(0, 0, 18 * u, palette(sty))}</g>`));
   if (show("scale")) parts.push(P.wrap("scale", scaleBar(inner.x + 14 * u, inner.y + inner.h - 16 * u, map.scale * P.sizeOf("map"), 1.1 * u, palette(sty), doc.units)));
@@ -235,7 +235,7 @@ export const renderFieldGuide = (doc: CourseDoc, holeId: string, size: SignSize,
   parts.push(P.wrap("numberTag", `<text${fitAttr(W * 0.25)} x="${n(W - pad)}" y="${n(headY)}" text-anchor="end" font-family="${serif}" font-style="italic" font-weight="700" font-size="${n(22 * u)}" fill="${ink}">${esc([P.head("numberTag", "No.").trim(), st.label].filter(Boolean).join(" "))}</text>`));
   const clip = `fgmap${holeId.slice(-4)}`;
   at = parts.length;
-  parts.push(`<clipPath id="${clip}"><rect x="${n(mapBox.x)}" y="${n(mapBox.y)}" width="${n(mapBox.w)}" height="${n(mapBox.h)}" rx="${n(6 * u)}"/></clipPath><g clip-path="url(#${clip})" data-part="hole-map"><g transform="translate(${n(mapBox.x)} ${n(mapBox.y)})">${map.svg}</g></g>`);
+  parts.push(`<clipPath id="${clip}"><rect x="${n(mapBox.x)}" y="${n(mapBox.y)}" width="${n(mapBox.w)}" height="${n(mapBox.h)}" rx="${n(6 * u)}"/></clipPath><g clip-path="url(#${clip})" data-part="hole-map"><g data-frame="${n(mapBox.w)},${n(mapBox.h)}" transform="translate(${n(mapBox.x)} ${n(mapBox.y)})">${map.svg}</g></g>`);
   parts.push(`<rect x="${n(mapBox.x)}" y="${n(mapBox.y)}" width="${n(mapBox.w)}" height="${n(mapBox.h)}" rx="${n(6 * u)}" fill="none" stroke="${ink}" stroke-opacity="0.3" stroke-width="${n(1.2 * u)}"/>`);
   P.group(parts, at, "map");
   if (show("north")) parts.push(P.wrap("north", `<g transform="translate(${n(mapBox.x + mapBox.w - 28 * u)} ${n(mapBox.y + 30 * u)}) rotate(${n(-map.rotation)})">${northArrow(0, 0, 16 * u, palette(sty))}</g>`));
@@ -308,7 +308,7 @@ export const renderOpenView = (doc: CourseDoc, holeId: string, size: SignSize, o
   const st = map.st;
   // (each piece its own, to move, size or restyle on the page)
   const P = piecer(sign.place, W, H, `ov${holeId}`);
-  const parts: string[] = [P.wrap("map", `<g data-part="hole-map">${map.svg}</g>`)];
+  const parts: string[] = [P.wrap("map", `<g data-part="hole-map"><g data-frame="${n(W)},${n(H)}">${map.svg}</g></g>`)];
   const pad = 24 * u, cream = card.paper;
   const course = (sty.title || doc.name || "").trim(), cn = courseNameAs(sty, card.head);
   if (show("courseName") && course) {

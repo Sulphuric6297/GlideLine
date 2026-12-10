@@ -7,7 +7,7 @@ import { dist, distanceToPath } from "../../src/lib/geom";
 import { BASKET_MARKS, EARTH, LINE_CREAM, PRINT_EARTH, basketMark, bestRotation, holeStyleOf, lineStyleOf, renderMapLayers, renderPoster } from "../../src/lib/mapSvg";
 import { holeStats } from "../../src/lib/holeStats";
 import { CIRCLE_ONE_FT } from "../../src/constants";
-import { renderScorecard, renderTeeSign } from "../../src/lib/teeSign";
+import { frameView, holeMap, renderScorecard, renderTeeSign } from "../../src/lib/teeSign";
 import { pageMapOf, renderHolePage } from "../../src/lib/holePage";
 import { tallGrassOf } from "../../src/lib/landscapes";
 
@@ -235,6 +235,92 @@ test("tee signs and hole pages: their own map style", async ({ page }) => {
   expect((await course(page)).style.mapLook).toBe(mapLook);
   await pageLook.getByTestId("look-reset-all").click();
   await expect.poll(async () => (await course(page)).style.holePage?.style).toBeUndefined();
+});
+
+plain("the hole picture: fitted round every tee or the layout's own, zoomed, slid and turned", () => {
+  // (a point's place in the picture, as the map draws it)
+  const at = (v: ReturnType<typeof frameView>, q: { x: number; y: number }) => {
+    const a = (-v.rotation * Math.PI) / 180, dx = q.x - v.cx, dy = q.y - v.cy;
+    return { x: v.width / 2 + (dx * Math.cos(a) - dy * Math.sin(a)) * v.scale, y: v.height / 2 + (dx * Math.sin(a) + dy * Math.cos(a)) * v.scale };
+  };
+  const pts = [{ x: 0, y: 0 }, { x: 200, y: 400 }], box = { w: 300, h: 600 };
+  const fit = frameView(pts, 0, box, 20, {});
+  plainExpect(frameView(pts, 0, box, 20, { zoom: 2 }).scale).toBeCloseTo(fit.scale * 2);
+  // (slid a quarter across and a tenth down: the middle of the hole goes with it)
+  const mid = { x: 100, y: 200 }, slid = at(frameView(pts, 0, box, 20, { x: 0.25, y: 0.1 }), mid);
+  plainExpect(slid.x).toBeCloseTo(150 + 75);
+  plainExpect(slid.y).toBeCloseTo(300 + 60);
+  // (north up whatever way the throw goes, then turned)
+  plainExpect(frameView(pts, 73, box, 20, { up: "north" }).rotation).toBe(0);
+  plainExpect(frameView(pts, 73, box, 20, { turn: 15 }).rotation).toBe(88);
+  // A short tee's sign: fitted round its own tee it comes closer than round the long tee behind it
+  const doc = sample();
+  const h1 = doc.holes[0];
+  doc.items.push(createTee(h1.id, { x: 330, y: 500 }, "red"));
+  doc.layouts.push({ id: "short", name: "Short", tee: "red", pin: "A" });
+  doc.activeLayout = "short";
+  doc.style.sign = { otherTees: "faded" };
+  const every = holeMap(doc, h1.id, { w: 400, h: 600 }, { contours: null, hillshade: null }, 1, "t", true).scale;
+  doc.style.sign = { otherTees: "faded", frame: { fit: "tee" } };
+  const own = holeMap(doc, h1.id, { w: 400, h: 600 }, { contours: null, hillshade: null }, 1, "t", true).scale;
+  plainExpect(own).toBeGreaterThan(every * 1.5);
+  // (a hole's own framing over every sign's, field by field)
+  doc.holes[0] = { ...h1, sign: { frame: { zoom: 1.5 } } };
+  const both = holeMap(doc, h1.id, { w: 400, h: 600 }, { contours: null, hillshade: null }, 1, "t", true).scale;
+  plainExpect(both).toBeCloseTo(own * 1.5);
+});
+
+test("the hole picture on a tee sign and a hole page: its panel, and slid and zoomed on the page", async ({ page }) => {
+  await blankCourse(page);
+  await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "3 Map" }).click();
+  await page.getByRole("tab", { name: "Tee sign" }).click();
+  const panel = page.getByTestId("sign-frame");
+  await expect(panel.getByTestId("sign-frame-reset")).toBeDisabled();
+  // North up and zoomed, for every sign
+  await panel.getByRole("radio", { name: "North up" }).click();
+  await expect.poll(async () => (await course(page)).style.sign?.frame?.up).toBe("north");
+  await panel.getByLabel("Zoom").fill("1");
+  await expect.poll(async () => (await course(page)).style.sign?.frame?.zoom).toBeCloseTo(2);
+  // On the page: a double-click on the picture slides and zooms it; a drag slides the map, for the hole in view
+  const g = page.locator('[data-testid=design-page] [data-el="map"] [data-frame]');
+  const b = await g.evaluate(el => { const m = (el as SVGGElement).getScreenCTM()!, [w, h] = el.getAttribute("data-frame")!.split(",").map(Number), a = new DOMPoint(0, 0).matrixTransform(m), c = new DOMPoint(w, h).matrixTransform(m); return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; });
+  await page.mouse.dblclick(b.x, b.y);
+  await expect(page.getByTestId("piece-frame")).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.move(b.x, b.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 30, b.y + 20, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await course(page)).holes[0].sign?.frame?.x ?? 0).toBeGreaterThan(0);
+  expect((await course(page)).holes[0].sign?.frame?.y ?? 0).toBeGreaterThan(0);
+  expect((await course(page)).style.sign?.frame).toEqual({ up: "north", zoom: 2 });
+  // (zoom out: the hole's own; Fit puts its zoom and slide back to every sign's, north up stays)
+  await page.getByTestId("piece-frame-out").click();
+  await expect.poll(async () => (await course(page)).holes[0].sign?.frame?.zoom ?? 2).toBeLessThan(2);
+  await page.getByTestId("piece-frame-fit").click();
+  await expect.poll(async () => (await course(page)).holes[0].sign?.frame).toEqual({ zoom: 1 });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("piece-frame")).toHaveAttribute("aria-pressed", "false");
+  // Reset: as it starts (the hole's own kept)
+  await panel.getByTestId("sign-frame-reset").click();
+  await expect.poll(async () => (await course(page)).style.sign?.frame).toBeUndefined();
+  // A hole page's own, for hole 1 only: As on every page puts it back
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Hole page" }).click();
+  await page.getByTestId("page-settings").getByRole("radio", { name: /only/ }).click();
+  await page.getByTestId("page-frame").getByLabel("Rotate").fill("30");
+  await expect.poll(async () => (await course(page)).holes[0].page?.frame?.turn).toBe(30);
+  expect((await course(page)).style.holePage?.frame).toBeUndefined();
+  await page.getByTestId("page-frame-reset").click();
+  await expect.poll(async () => (await course(page)).holes[0].page?.frame).toBeUndefined();
+  // (every page north up; this one back to Throw up, said outright)
+  await page.getByTestId("page-settings").getByRole("radio", { name: "Every hole" }).click();
+  await page.getByTestId("page-frame").getByRole("radio", { name: "North up" }).click();
+  await page.getByTestId("page-settings").getByRole("radio", { name: /only/ }).click();
+  await page.getByTestId("page-frame").getByRole("radio", { name: "Throw up" }).click();
+  await expect.poll(async () => (await course(page)).holes[0].page?.frame).toEqual({ up: "throw" });
+  await expect(page.getByTestId("page-frame").getByRole("radio", { name: "Throw up" })).toBeChecked();
 });
 
 test("picking a basket mark and size, for each kind of map", async ({ page }) => {

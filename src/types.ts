@@ -499,7 +499,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style">;
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style" | "frame">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -706,9 +706,24 @@ export interface HolePageSettings {
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;
+  /** How the hole sits in its picture: what it fits, zoom, slide and turn (unset: fits every tee drawn, throw up). */
+  frame?: MapFrame;
   layout?: Record<string, PiecePlace>;
   extras?: PrintExtra[];
 }
+/** How a printout's hole picture is framed, each unset as it starts. */
+export type MapFrame = {
+  /** What the picture fits: every tee drawn (unset) or the layout's own tee alone (the alternates may run off its edge). */
+  fit?: "all" | "tee";
+  /** Zoom over the fit (1: fits; 2: twice as close). */
+  zoom?: number;
+  /** Slid across and up or down, as parts of the picture's width and height (right and down positive). */
+  x?: number;
+  y?: number;
+  /** "throw": the throw goes up (unset); "north": north up; then turned this many degrees more. */
+  up?: "throw" | "north";
+  turn?: number;
+};
 /** The tees a layout doesn't play, on a printout: as clear as its own, faded, or left out. */
 export type OtherTees = "shown" | "faded" | "hidden";
 /** A printout's own map style: each field set here over the course map's (null: left unset there). */
@@ -741,6 +756,8 @@ export interface SignSettings {
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;
+  /** How the hole sits in its picture: what it fits, zoom, slide and turn (unset: fits every tee drawn, throw up). */
+  frame?: MapFrame;
   /** Parts shown or left out (unset: as by default). */
   show?: Partial<Record<SignPart, boolean>>;
   /** What fills a wide sign's spot under the notes (unset: the course map). */

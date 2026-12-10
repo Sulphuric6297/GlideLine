@@ -18,6 +18,8 @@ import { askOpen } from "./showSetting";
 /** A size's short name, for a phone's row over the page. */
 const SHORT: Record<string, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4", card: "4 × 6", square: "Square" };
 import { PieceToolbar, type Drawn } from "./PieceToolbar";
+import { setFrame, useFrameHole } from "./HoleFrame";
+import { frameOf } from "../lib/teeSign";
 import { fontsIn, loadFont } from "../lib/fontLoad";
 import { fitTexts } from "../lib/fitText";
 import { pieceFont } from "../lib/pieces";
@@ -201,7 +203,22 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    let done: ReturnType<typeof setTimeout> | undefined;
     const onWheel = (e: WheelEvent) => {
+      // (the hole picture being framed: the wheel zooms the map in it, one undo step when it rests)
+      const at = framingRef.current ? frameRef.current.frameAt(e.clientX, e.clientY) : null;
+      if (at) {
+        e.preventDefault();
+        const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        const f = frameRef.current.frameNow(), z0 = f.zoom ?? 1;
+        const z = Math.min(4, Math.max(0.5, z0 * Math.exp(-step * (Math.abs(step) >= 40 ? 0.0015 : 0.006))));
+        // (about the pointer: the spot under it staying put)
+        const k = z / z0, sx = at.q.x - at.w / 2, sy = at.q.y - at.h / 2;
+        frameRef.current.reframe({ zoom: Math.abs(z - 1) < 0.01 ? 1 : z, x: (sx / at.w) * (1 - k) + k * (f.x ?? 0), y: (sy / at.h) * (1 - k) + k * (f.y ?? 0) }, false);
+        clearTimeout(done);
+        done = setTimeout(() => useCourse.getState().commit(), 400);
+        return;
+      }
       if (!pageEl.current || !(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
       const r = el.getBoundingClientRect(), pr = pageEl.current.getBoundingClientRect();
@@ -218,6 +235,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // moves the zoomed page about (a finger scrolls it by itself)
   const pan = useRef<{ x: number; y: number; sl: number; st: number; id: number } | null>(null);
   const onBoxDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (framingRef.current && !pageEl.current?.contains(e.target as Node)) setFraming(false);
     if (e.pointerType === "touch" && useEditor.getState().designSel && !pageEl.current?.contains(e.target as Node)) { tapOut.current = { pid: e.pointerId, x: e.clientX, y: e.clientY }; return; }
     if (e.button !== 0 || e.pointerType === "touch" || !box.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -270,6 +288,28 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const setEd = useEditor(e => e.set);
   const toolOpen = useToolOpen();
   const t: TargetKey = preview === "map" ? "map" : preview === "sign" ? "sign" : preview === "page" ? "page" : "card";
+  // (a tee sign's or hole page's hole picture, sliding and zooming the map inside its frame: a
+  // drag slides it, the wheel zooms it; Done, Esc or a click off it ends it)
+  const frameHole = useFrameHole();
+  const [framing, setFraming] = useState(false);
+  const canFrame = (t === "sign" || t === "page") && designSel === "map";
+  useEffect(() => { if (!canFrame) setFraming(false); }, [canFrame]);
+  const framingRef = useRef(false);
+  framingRef.current = framing && canFrame;
+  /** The hole picture as the hole in view has it; framed again on the page, for that hole alone
+   * (a slide or zoom is the hole's own; every hole's is set in the panel). */
+  const frameNow = () => { const d = getDoc(), h = d.holes.find(x => x.id === frameHole); return frameOf(t === "sign" ? d.style.sign?.frame : d.style.holePage?.frame, t === "sign" ? h?.sign?.frame : h?.page?.frame); };
+  const reframe = (p: Parameters<typeof setFrame>[2], history = true) => setFrame(t as "sign" | "page", frameHole, p, history);
+  /** A point on the screen in a hole picture's frame: where in it (its map runs on past it, unseen). */
+  const frameAt = (x: number, y: number) => {
+    const g = svgHost.current?.querySelector<SVGGElement>('[data-el="map"] [data-frame]'), m = g?.getScreenCTM();
+    if (!g || !m) return null;
+    const [w, h] = (g.getAttribute("data-frame") ?? "0,0").split(",").map(Number), q = new DOMPoint(x, y).matrixTransform(m.inverse());
+    return q.x >= 0 && q.y >= 0 && q.x <= w && q.y <= h ? { g, m, w, h, q } : null;
+  };
+  const inFrame = (_g: SVGGElement, x: number, y: number) => !!frameAt(x, y);
+  const frameRef = useRef({ frameNow, reframe, frameAt });
+  frameRef.current = { frameNow, reframe, frameAt };
   const editing = !only && !general;
   const svgHost = useRef<HTMLDivElement>(null);
   const [selBox, setSelBox] = useState<Box | null>(null);
@@ -280,7 +320,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const [copyBoxes, setCopyBoxes] = useState<Box[]>([]);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [typing, setTyping] = useState<{ id: string; text: string; box: Box; font?: string; lines: boolean; placeholder?: string } | null>(null);
-  const drag = useRef<{ mode: "move" | "size" | "turn"; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
+  const drag = useRef<{ mode: "move" | "size" | "turn" | "slide"; inv?: DOMMatrix; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
   const elOf = (id: string) =>
     svgHost.current?.querySelector(id.startsWith("label:") ? `[data-label="${CSS.escape(id.slice(6))}"]` : `[data-el="${CSS.escape(id)}"]`) as SVGGElement | null;
   /** Its other drawings (the scorecard's second card), placed and picked with it. */
@@ -291,6 +331,21 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const boxOf = (el: Element): Box => {
     const b = el.getAttribute("data-ink") ?? el.getAttribute("data-box");
     if (b) return parseBox(b);
+    // (a hole picture: its frame and what's drawn round it, its border, not the map running on
+    // past it unseen)
+    const fr = el.querySelector<SVGGElement>("[data-frame]"), m = fr?.getScreenCTM();
+    if (fr && m) {
+      const [w, h] = (fr.getAttribute("data-frame") ?? "0,0").split(",").map(Number), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
+      const xs: number[] = [], ys: number[] = [];
+      for (const [px, py] of [[0, 0], [w, 0], [0, h], [w, h]]) { const q = new DOMPoint(px, py).matrixTransform(m); xs.push(q.x); ys.push(q.y); }
+      for (const g of Array.from(el.querySelectorAll("rect,path,circle,ellipse,line,polyline,polygon,text,image,use"))) {
+        if (g.closest("[data-frame],clipPath,defs,mask")) continue;
+        const r = g.getBoundingClientRect();
+        if (r.width || r.height) { xs.push(r.left, r.right); ys.push(r.top, r.bottom); }
+      }
+      const x0 = Math.min(...xs), y0 = Math.min(...ys);
+      return { x: (x0 - host.left) / k, y: (y0 - host.top) / k, w: (Math.max(...xs) - x0) / k, h: (Math.max(...ys) - y0) / k };
+    }
     // (as drawn, moved and sized as it is)
     const r = el.getBoundingClientRect(), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
     return { x: (r.left - host.left) / k, y: (r.top - host.top) / k, w: r.width / k, h: r.height / k };
@@ -409,6 +464,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const fillsPage = (id: string) => {
     const el = elOf(id), { W, H } = dims();
     if (!el) return false;
+    // (a tee sign's or page's hole picture: the page's map, as a tap on it always was)
+    if (el.querySelector("[data-frame]")) return true;
     const b = boxOf(el);
     return b.w * b.h > W * H * 0.5;
   };
@@ -536,6 +593,26 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const corner = (e.target as HTMLElement).closest?.("[data-corner]") as HTMLElement | null;
     const turn = !!(e.target as HTMLElement).closest?.("[data-turn-handle]");
     const finger = e.pointerType === "touch";
+    // (the hole picture being framed: a drag on it slides the map in its frame; off it, framing ends)
+    if (framingRef.current && !corner && !turn) {
+      // (a second finger while one slides: left to the page)
+      if (drag.current?.mode === "slide") return;
+      const pic = elOf("map"), g = pic?.querySelector<SVGGElement>("[data-frame]");
+      if (pic && g && inFrame(g, e.clientX, e.clientY)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const m = g.getScreenCTM(), [fw, fh] = (g.getAttribute("data-frame") ?? "1,1").split(",").map(Number);
+        const { W, H } = dims(), b = boxOf(pic);
+        drag.current = {
+          mode: "slide", inv: m?.inverse(), id: "map", el: g, orig: g.getAttribute("transform") ?? "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: m ? Math.hypot(m.a, m.b) : kRef.current, W, H, box: b, nat: { x: 0, y: 0, w: fw || 1, h: fh || 1 },
+          corner: { x: 0, y: 0 }, anchor: { x: 0, y: 0 }, f: 1, dx: 0, dy: 0, lines: { x: [], y: [] }
+        };
+        setHover(null);
+        return;
+      }
+      setFraming(false);
+    }
     let id = corner || turn || (finger && designSel && onPicked.current(e.clientX, e.clientY)) ? designSel : pieceAt(e.target, e.clientX, e.clientY);
     if (id && designSel && id !== designSel && !corner && !turn && fillsPage(id)) id = null;
     // (a finger, with something picked: a tap anywhere off it lets go, the way a design app does on
@@ -591,6 +668,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       return;
     }
     if (d.pid !== e.pointerId) return;
+    if (d.mode === "slide") {
+      const a = new DOMPoint(d.cx, d.cy).matrixTransform(d.inv), b = new DOMPoint(e.clientX, e.clientY).matrixTransform(d.inv);
+      d.dx = b.x - a.x;
+      d.dy = b.y - a.y;
+      d.el.setAttribute("transform", `translate(${d.dx} ${d.dy}) ${d.orig}`);
+      return;
+    }
     if (d.mode === "turn") {
       const a = Math.atan2(e.clientY - d.c!.y, e.clientX - d.c!.x);
       let r = d.rot0! + ((a - d.a0!) * 180) / Math.PI;
@@ -649,6 +733,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (!d || d.pid !== e.pointerId) return;
     drag.current = null;
     setGuides({ x: [], y: [] });
+    if (d.mode === "slide") {
+      if (d.orig) d.el.setAttribute("transform", d.orig); else d.el.removeAttribute("transform");
+      if (e.type === "pointercancel" || Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3) return;
+      const f = frameNow();
+      reframe({ x: (f.x ?? 0) + d.dx / d.nat.w, y: (f.y ?? 0) + d.dy / d.nat.h });
+      return;
+    }
     if (d.mode === "turn") {
       setTurning(null);
       if (d.orig) d.el.setAttribute("style", d.orig); else d.el.removeAttribute("style");
@@ -671,8 +762,14 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   };
   /** Double-click on text: type on the page (on its drawing: not on its toolbar or a list over it). */
   const onPageDouble = (e: React.MouseEvent) => {
-    if (!editing || typing || !onDrawing(e.target)) return;
-    const id = pieceAt(e.target, e.clientX, e.clientY);
+    if (!editing || typing || (e.target as HTMLElement).closest?.("[data-page-bar],[role=dialog]")) return;
+    // (on the hole picture, whatever of the map is under the pointer there: framing it; by where
+    // the pointer is, as the press before took it to the page)
+    const fg = t === "sign" || t === "page" ? elOf("map")?.querySelector<SVGGElement>("[data-frame]") : null;
+    const under = document.elementsFromPoint(e.clientX, e.clientY).find(el => svgHost.current?.contains(el) && el !== svgHost.current) ?? e.target;
+    const id = pieceAt(under, e.clientX, e.clientY);
+    if (fg && inFrame(fg, e.clientX, e.clientY) && (id === "map" || !id || id.startsWith("hole:") || id.startsWith("label:"))) { setEd({ designSel: "map" }); setFraming(true); return; }
+    if (!onDrawing(e.target)) return;
     if (id && pickedOf(doc, t, id)?.has.text) startTyping(id);
   };
   /** Its words typed in a box over it, in the font it's drawn in. */
@@ -821,7 +918,12 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       if ((e.key === "Enter" || e.key === " ") && tg.closest?.("button,a,[data-page-bar]")) return;
       const mod = e.ctrlKey || e.metaKey;
       let used = true;
-      if (e.key === "Escape") setEd({ designSel: null });
+      const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (e.key === "Escape") { if (framingRef.current) setFraming(false); else setEd({ designSel: null }); }
+      else if (framingRef.current && (arrow || e.key === "Delete" || e.key === "Backspace")) {
+        // (the map slid in its frame, a little or with Shift more)
+        if (arrow) { const f = frameRef.current.frameNow(), step = e.shiftKey ? 0.05 : 0.01; frameRef.current.reframe({ x: (f.x ?? 0) + arrow[0] * step, y: (f.y ?? 0) + arrow[1] * step }); }
+      }
       else if (designSel.startsWith("hole:")) {
         const d = e.key === "[" || e.key === "ArrowLeft" ? -1 : e.key === "]" || e.key === "ArrowRight" ? 1 : 0;
         if (d && !mod) stepHole(live, designSel.slice(5), d); else used = false;
@@ -1042,12 +1144,12 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     holeOver && `${P} [data-hole="${holeOver}"]{filter:drop-shadow(0 0 1.5px rgba(56,189,248,.95)) drop-shadow(0 0 2.5px rgba(56,189,248,.95)) drop-shadow(0 0 8px rgba(56,189,248,.8))}`
   ].filter(Boolean).join("");
   const toolbar = editing && designSel && selBox && !typing ? (
-    <PieceToolbar t={t} id={designSel} onGrow={grow} onGrowLive={growLive} onPreviewFont={previewFont} onEditText={() => startTyping(designSel)} onDone={() => setEd({ designSel: null })} onPanel={setPanelOpen} docked={compact} drawn={drawn} />
+    <PieceToolbar t={t} id={designSel} onGrow={grow} onGrowLive={growLive} onPreviewFont={previewFont} onEditText={() => startTyping(designSel)} onDone={() => setEd({ designSel: null })} onPanel={setPanelOpen} docked={compact} drawn={drawn} framing={canFrame ? { on: framing, set: setFraming, frame: frameNow(), reframe } : undefined} />
   ) : null;
   const picked = editing && designSel ? pickedOf(live, t, designSel) : null;
   const note = editing && designSel ? noteOf(live, t, designSel) : null;
   // (a phone: what a finger does with the piece picked, as far as it goes)
-  const hint = picked ? ["Drag it to move", picked.has.size && "a corner to size it", picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
+  const hint = framing && canFrame ? "Drag the map to slide it" : picked ? ["Drag it to move", picked.has.size && "a corner to size it", picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
   return (
     <div className="absolute inset-0 z-20 bg-zinc-950 flex flex-col isolate overflow-clip" style={compact && !phonePage ? { paddingTop: topInset } : undefined} data-testid="map-designer">
       <Woods inset />
@@ -1120,6 +1222,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
               style={{ width: page.width * k, height: page.height * k }}
               dangerouslySetInnerHTML={{ __html: held ?? html }}
             />
+            {editing && framing && canFrame && <style>{`[data-testid=design-page] [data-el="map"]{cursor:grab!important;touch-action:none}`}</style>}
             {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}${designSel ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
             {editing && noLink.map((b, i) => (
               <div key={i} className="absolute pointer-events-none flex items-center justify-center" style={{ left: b.x * k, top: b.y * k, width: b.w * k, height: Math.min(b.h, b.w) * k }} data-testid="qr-no-link">
