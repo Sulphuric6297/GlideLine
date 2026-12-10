@@ -1149,7 +1149,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const picked = editing && designSel ? pickedOf(live, t, designSel) : null;
   const note = editing && designSel ? noteOf(live, t, designSel) : null;
   // (a phone: what a finger does with the piece picked, as far as it goes)
-  const hint = framing && canFrame ? "Drag the map to slide it" : picked ? ["Drag it to move", picked.has.size && "a corner to size it", picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
+  const hint = framing && canFrame ? "Drag to pan" : picked ? ["Drag it to move", picked.has.size && "a corner to size it", picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
   return (
     <div className="absolute inset-0 z-20 bg-zinc-950 flex flex-col isolate overflow-clip" style={compact && !phonePage ? { paddingTop: topInset } : undefined} data-testid="map-designer">
       <Woods inset />

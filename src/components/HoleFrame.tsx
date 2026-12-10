@@ -1,6 +1,6 @@
 // How the hole sits in a tee sign's or hole page's picture: what it fits (every tee drawn, or the
 // layout's own tee alone), its zoom, slide, orientation and rotation. For every hole, or with Hole N
-// only the one; the same on a computer and on a phone. On the page, Slide and zoom slides the map
+// only the one; the same on a computer and on a phone. On the page, Pan and zoom pans the map
 // by dragging and zooms it with the wheel or - and +, for the hole in view (MapDesigner).
 
 import { useContext } from "react";
@@ -115,21 +115,21 @@ export function HoleFrame({ t }: { t: T }) {
       {severalTees(doc) && shows !== "own" && shows !== "none" && (
         <Field label="Fit to">
           <ChipPick label="What the picture fits" testid={`${t}-frame-fit`} value={f.fit ?? "all"} onChange={v => set({ fit: v })}
-            options={[{ value: "all", label: "Every tee drawn" }, { value: "tee", label: layout ? `${layout.name} tee` : "This layout's tee" }]} />
+            options={[{ value: "all", label: "All tees" }, { value: "tee", label: layout ? `${layout.name} tee` : "This layout's tee" }]} />
         </Field>
       )}
       <div data-testid={`${t}-frame-zoom`}>
         <Slider label="Zoom" min={-1} max={2} step={0.05} value={Math.log2(f.zoom ?? 1)} format={v => pct(2 ** v)} onChange={v => set({ zoom: Math.abs(v) < 0.025 ? 1 : 2 ** v }, false)} onDone={commit} />
       </div>
       <div data-testid={`${t}-frame-slide`}>
-        <Slider label="Slide across" min={-1} max={1} step={0.01} value={f.x ?? 0} format={pct} onChange={v => set({ x: v }, false)} onDone={commit} />
-        <Slider label="Slide up or down" min={-1} max={1} step={0.01} value={f.y ?? 0} format={pct} onChange={v => set({ y: v }, false)} onDone={commit} />
+        <Slider label="Pan horizontally" min={-1} max={1} step={0.01} value={f.x ?? 0} format={pct} onChange={v => set({ x: v }, false)} onDone={commit} />
+        <Slider label="Pan vertically" min={-1} max={1} step={0.01} value={f.y ?? 0} format={pct} onChange={v => set({ y: v }, false)} onDone={commit} />
       </div>
       <Field label="Orientation">
-        <Segmented label="Orientation" value={f.up ?? "throw"} onChange={v => set({ up: v })} options={[{ value: "throw", label: "Throw up" }, { value: "north", label: "North up" }]} />
+        <Segmented label="Orientation" value={f.up ?? "throw"} onChange={v => set({ up: v })} options={[{ value: "throw", label: "Tee at bottom" }, { value: "north", label: "North up" }]} />
       </Field>
       <div data-testid={`${t}-frame-turn`}>
-        <Slider label="Rotate" min={-180} max={180} step={1} value={f.turn ?? 0} format={v => `${Math.round(v)}°`} onChange={v => set({ turn: v }, false)} onDone={commit} />
+        <Slider label="Rotation" min={-180} max={180} step={1} value={f.turn ?? 0} format={v => `${Math.round(v)}°`} onChange={v => set({ turn: v }, false)} onDone={commit} />
       </div>
     </Section>
   );

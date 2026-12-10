@@ -309,7 +309,7 @@ test("the hole picture on a tee sign and a hole page: its panel, and slid and zo
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: "Hole page" }).click();
   await page.getByTestId("page-settings").getByRole("radio", { name: /only/ }).click();
-  await page.getByTestId("page-frame").getByLabel("Rotate").fill("30");
+  await page.getByTestId("page-frame").getByLabel("Rotation").fill("30");
   await expect.poll(async () => (await course(page)).holes[0].page?.frame?.turn).toBe(30);
   expect((await course(page)).style.holePage?.frame).toBeUndefined();
   await page.getByTestId("page-frame-reset").click();
@@ -318,9 +318,9 @@ test("the hole picture on a tee sign and a hole page: its panel, and slid and zo
   await page.getByTestId("page-settings").getByRole("radio", { name: "Every hole" }).click();
   await page.getByTestId("page-frame").getByRole("radio", { name: "North up" }).click();
   await page.getByTestId("page-settings").getByRole("radio", { name: /only/ }).click();
-  await page.getByTestId("page-frame").getByRole("radio", { name: "Throw up" }).click();
+  await page.getByTestId("page-frame").getByRole("radio", { name: "Tee at bottom" }).click();
   await expect.poll(async () => (await course(page)).holes[0].page?.frame).toEqual({ up: "throw" });
-  await expect(page.getByTestId("page-frame").getByRole("radio", { name: "Throw up" })).toBeChecked();
+  await expect(page.getByTestId("page-frame").getByRole("radio", { name: "Tee at bottom" })).toBeChecked();
 });
 
 test("picking a basket mark and size, for each kind of map", async ({ page }) => {

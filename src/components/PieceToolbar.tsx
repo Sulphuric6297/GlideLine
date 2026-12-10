@@ -159,12 +159,12 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
       <span className="text-[12px] touch:text-[13px] font-semibold text-zinc-300 pl-1.5 pr-1 max-w-[130px] truncate shrink-0" data-testid="piece-name">{p.label}</span>
       {framing && (
         <span className="flex items-center shrink-0" data-testid="piece-framing">
-          <button className={`${b} px-2 text-[12px] font-semibold ${framing.on ? "bg-orange-400 text-zinc-950 hover:bg-orange-300" : ""}`} aria-pressed={framing.on} title="Slide and zoom the map in its frame (or double-click it)" onClick={() => framing.set(!framing.on)} data-testid="piece-frame"><Crop size={14} />Slide and zoom</button>
+          <button className={`${b} px-2 text-[12px] font-semibold ${framing.on ? "bg-orange-400 text-zinc-950 hover:bg-orange-300" : ""}`} aria-pressed={framing.on} title="Pan and zoom the map in its frame (or double-click it)" onClick={() => framing.set(!framing.on)} data-testid="piece-frame"><Crop size={14} />Pan and zoom</button>
           {framing.on && <>
-            <button className={b} aria-label="Zoom the map out" title="Zoom the map out (or the wheel)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.15) })} data-testid="piece-frame-out"><ZoomOut size={15} /></button>
+            <button className={b} aria-label="Zoom out" title="Zoom out (or scroll)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.15) })} data-testid="piece-frame-out"><ZoomOut size={15} /></button>
             <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[42px] text-center" data-testid="piece-frame-zoom">{Math.round((framing.frame.zoom ?? 1) * 100)}%</span>
-            <button className={b} aria-label="Zoom the map in" title="Zoom the map in (or the wheel)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1.15) })} data-testid="piece-frame-in"><ZoomIn size={15} /></button>
-            <button className={b} aria-label="Fit" title="Fit the hole in its frame again" disabled={!framing.frame.zoom && !framing.frame.x && !framing.frame.y} onClick={() => framing.reframe({ zoom: undefined, x: undefined, y: undefined })} data-testid="piece-frame-fit"><Maximize size={14} /></button>
+            <button className={b} aria-label="Zoom in" title="Zoom in (or scroll)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1.15) })} data-testid="piece-frame-in"><ZoomIn size={15} /></button>
+            <button className={b} aria-label="Zoom to fit" title="Zoom to fit" disabled={!framing.frame.zoom && !framing.frame.x && !framing.frame.y} onClick={() => framing.reframe({ zoom: undefined, x: undefined, y: undefined })} data-testid="piece-frame-fit"><Maximize size={14} /></button>
           </>}
         </span>
       )}
@@ -285,13 +285,13 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
           <button className="shrink-0 min-w-[56px] h-[54px] px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 bg-orange-500 text-zinc-950 shadow-lg shadow-orange-900/40 active:bg-orange-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" onClick={onDone} aria-label="Done" data-testid="piece-done"><Check size={20} strokeWidth={2.6} /><span className="text-[11px] leading-none font-bold">Done</span></button>
           {framing && (
             <button onClick={() => framing.set(!framing.on)} aria-pressed={framing.on} data-testid="piece-tool-frame" className={tileCls(framing.on).replace("min-w-[58px]", "min-w-[46px]").replace("flex-1", "flex-auto")}>
-              <Disc on={framing.on}><Crop size={19} /></Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">Slide and zoom</span>
+              <Disc on={framing.on}><Crop size={19} /></Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">Pan and zoom</span>
             </button>
           )}
           {/* (sliding: the map zoomed in its frame, or fitted again; a drag slides it) */}
           {framing?.on && tool("frame-out", "Zoom out", <ZoomOut size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.25) }))}
           {framing?.on && tool("frame-in", "Zoom in", <ZoomIn size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1.25) }))}
-          {framing?.on && tool("frame-fit", "Fit", <Maximize size={19} />, () => framing.reframe({ zoom: undefined, x: undefined, y: undefined }))}
+          {framing?.on && tool("frame-fit", "Zoom to fit", <Maximize size={19} />, () => framing.reframe({ zoom: undefined, x: undefined, y: undefined }))}
           {!framing?.on && has.text && tool("words", "Words", <Pencil size={19} />, onEditText)}
           {!framing?.on && has.url && tool("link", "Link", <Link2 size={19} />)}
           {!framing?.on && fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
