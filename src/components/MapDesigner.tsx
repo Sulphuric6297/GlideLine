@@ -7,7 +7,8 @@ import { PAPER, onPaintProgress, onPainted, renderPoster, withLivePaint } from "
 import { SIGN_SIZES, renderScorecard, renderTeeSign, type SignSize } from "../lib/teeSign";
 import { HOLE_PAGES, renderHolePage, type HolePageSize } from "../lib/holePage";
 import { changeDoc, useCourse, useEditor, getDoc } from "../state/course";
-import { byNumber, holeLabel } from "../lib/course";
+import { byNumber, holeLabel, holeNumber } from "../lib/course";
+import { HolePanel, stepHole } from "./HolePanel";
 import { useCanopy, useRelief } from "./useRelief";
 import { moveLabel } from "./PageEditor";
 import { duplicatePicked, extrasOf, movePicked, noteOf, onAskTyping, patchPicked, pickedOf, rememberBoard, removePicked, setDrawn, sizePicked, sizeWordsPicked, takeTyping, type TargetKey } from "./printouts";
@@ -265,6 +266,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // text types on the page. A finger taps to pick, then drags, and pinches the picked piece to
   // size it. One undo step each. (General's sign is there to look at, not to lay out.)
   const designSel = useEditor(e => e.designSel);
+  const holeLineOpen = useEditor(e => e.holeLineOpen);
   const setEd = useEditor(e => e.set);
   const toolOpen = useToolOpen();
   const t: TargetKey = preview === "map" ? "map" : preview === "sign" ? "sign" : preview === "page" ? "page" : "card";
@@ -273,6 +275,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const [selBox, setSelBox] = useState<Box | null>(null);
   const [drawn, setDrawnOf] = useState<Drawn | undefined>(undefined);
   const [hover, setHover] = useState<{ id: string; box: Box; copies?: Box[] } | null>(null);
+  const holeTag = useRef<HTMLDivElement>(null);
   // (the picked piece's copies' boxes: outlined with it)
   const [copyBoxes, setCopyBoxes] = useState<Box[]>([]);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
@@ -379,6 +382,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const pieceAt = (target: EventTarget | null, cx: number, cy: number) => {
     const tag = t === "map" ? (target as Element).closest?.("[data-label]") : null;
     if (tag) return `label:${tag.getAttribute("data-label")}`;
+    const hole = t === "map" ? (target as Element).closest?.("[data-hole]") : null;
+    if (hole) return `hole:${hole.getAttribute("data-hole")}`;
     const host = svgHost.current;
     if (!host) return null;
     const hr = host.getBoundingClientRect(), k = kRef.current, px = (cx - hr.left) / k, py = (cy - hr.top) / k;
@@ -470,6 +475,46 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.scrollBy({ left: dx, top: dy, behavior: "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designSel, dockH, hasBox]);
+  // (a phone: a hole picked slid into the room above its bar the same way, its line, tees, basket
+  // and number all in sight)
+  useEffect(() => {
+    const el = box.current, host = svgHost.current;
+    if (!compact || !designSel?.startsWith("hole:") || !el || !host) return;
+    const id = designSel.slice(5).replace(/"/g, "");
+    const parts = Array.from(host.querySelectorAll(`[data-hole="${id}"],[data-label="num:${id}"]`));
+    if (!parts.length) return;
+    let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+    for (const g of parts) { const b = g.getBoundingClientRect(); top = Math.min(top, b.top); bottom = Math.max(bottom, b.bottom); left = Math.min(left, b.left); right = Math.max(right, b.right); }
+    const r = el.getBoundingClientRect();
+    const room = { top: r.top + (only ? 0 : topInset) + 12, bottom: r.bottom - dockH - 12, left: r.left + 12, right: r.right - 64 };
+    const dy = bottom > room.bottom ? Math.min(bottom - room.bottom, top - room.top) : top < room.top ? top - room.top : 0;
+    const dx = right > room.right ? Math.min(right - room.right, left - room.left) : left < room.left ? left - room.left : 0;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.scrollBy({ left: dx, top: dy, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [designSel, dockH]);
+  // (Zoom to hole, pressed in the hole's settings: the page zoomed about the hole, its line,
+  // tees, basket and number filling most of the room it's seen in)
+  useEffect(() => {
+    const go = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail, el = box.current, host = svgHost.current, pg = pageEl.current;
+      if (!el || !host || !pg || !id) return;
+      const parts = Array.from(host.querySelectorAll(`[data-hole="${id.replace(/"/g, "")}"],[data-label="num:${id.replace(/"/g, "")}"]`));
+      if (!parts.length) return;
+      let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+      for (const g of parts) { const b = g.getBoundingClientRect(); top = Math.min(top, b.top); bottom = Math.max(bottom, b.bottom); left = Math.min(left, b.left); right = Math.max(right, b.right); }
+      const r = el.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+      const roomTop = compact ? (only ? 0 : topInset) + 12 : 12, roomBottom = r.height - (compact ? dockH : 0) - 12, roomW = r.width - (compact ? 88 : 48);
+      const fit = Math.min(roomW / Math.max(1, right - left), (roomBottom - roomTop) / Math.max(1, bottom - top)) * 0.7;
+      // (never smaller: a hole already filling the room is only brought to its middle)
+      const next = Math.min(6, kRef.current * Math.max(1, fit));
+      const fx = ((left + right) / 2 - pr.left) / pr.width, fy = ((top + bottom) / 2 - pr.top) / pr.height;
+      anchor.current = { fx, fy, vx: (compact ? r.width - 64 : r.width) / 2, vy: (roomTop + roomBottom) / 2 };
+      glide.current = { k: kNow.current, fx, fy };
+      setZoom(next);
+    };
+    window.addEventListener("dg-zoom-hole", go);
+    return () => window.removeEventListener("dg-zoom-hole", go);
+  }, [compact, dockH, only, topInset]);
   const tapOut = useRef<{ pid: number; x: number; y: number } | null>(null);
   // (a finger picks a piece with a tap, when it lifts without moving: a drag across a piece not
   // picked scrolls the page, as on any phone)
@@ -497,6 +542,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     // a phone; the next tap picks; a drag there moves the page)
     if (finger && designSel && id !== designSel) { tapOut.current = { pid: e.pointerId, x: e.clientX, y: e.clientY }; return; }
     if (!id) { setEd({ designSel: null }); return; }
+    if (id.startsWith("hole:")) { if (finger) tapPick.current = { id, pid: e.pointerId, x: e.clientX, y: e.clientY }; else { setEd({ designSel: id }); setHover(null); } return; }
     const el = elOf(id);
     if (!el) return;
     const fresh = id !== designSel;
@@ -534,6 +580,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       if (e.pointerType !== "mouse" || (!editing && !general) || typing) return;
       const id = onDrawing(e.target) ? pieceAt(e.target, e.clientX, e.clientY) : null;
       if (!id || id === designSel) { if (hover) setHover(null); return; }
+      // (a hole: lit, its number following the pointer, moved as it goes without drawing the page again)
+      if (id.startsWith("hole:")) {
+        const hr = svgHost.current!.getBoundingClientRect(), k = kRef.current, x = (e.clientX - hr.left) / k, y = (e.clientY - hr.top) / k;
+        if (hover?.id !== id) setHover({ id, box: { x, y, w: 0, h: 0 } });
+        else if (holeTag.current) { holeTag.current.style.left = `${x * k + 14}px`; holeTag.current.style.top = `${y * k + 16}px`; }
+        return;
+      }
       if (hover?.id !== id) { const el = elOf(id); if (el) setHover({ id, box: boxOf(el), copies: copiesOf(id).map(boxOf) }); }
       return;
     }
@@ -769,6 +822,10 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       const mod = e.ctrlKey || e.metaKey;
       let used = true;
       if (e.key === "Escape") setEd({ designSel: null });
+      else if (designSel.startsWith("hole:")) {
+        const d = e.key === "[" || e.key === "ArrowLeft" ? -1 : e.key === "]" || e.key === "ArrowRight" ? 1 : 0;
+        if (d && !mod) stepHole(live, designSel.slice(5), d); else used = false;
+      }
       else if (!mod && (e.key === "Delete" || e.key === "Backspace")) removePicked(t, designSel);
       else if (mod && e.key.toLowerCase() === "d") duplicatePicked(t, designSel);
       else if (!mod && e.key === "Enter" && pickedOf(live, t, designSel)?.has.text) startTyping(designSel);
@@ -973,6 +1030,17 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
         : fills && <button className={`${cg} ${cb}`} aria-label="Fill the screen" title="Fill the screen" onClick={() => zoomTo(null, { whole: false })}><Expand size={18} /></button>}
     </div>
   );
+  // (a hole picked, or pointed at: lit as a piece is, in its own shape; the others' parts faded)
+  const holeOn = designSel?.startsWith("hole:") ? designSel.slice(5).replace(/"/g, "") : null, holeOver = hover?.id.startsWith("hole:") && hover.id !== designSel ? hover.id.slice(5).replace(/"/g, "") : null;
+  const P = "[data-testid=design-page]";
+  const holeLit = [
+    `${P} [data-hole]{cursor:pointer}`,
+    holeOn && `${P} [data-hole]:not([data-hole="${holeOn}"]),${P} [data-label^="num:"]:not([data-label="num:${holeOn}"]),${P} [data-label^="dist:"]:not([data-label="dist:${holeOn}"]){opacity:.42;transition:opacity .2s}`,
+    holeOn && (holeLineOpen
+      ? `${P} [data-hole="${holeOn}"]{filter:drop-shadow(0 0 1px rgba(249,115,22,.85))}`
+      : `${P} [data-hole="${holeOn}"]{filter:drop-shadow(0 0 1.5px #f97316) drop-shadow(0 0 2.5px #f97316) drop-shadow(0 0 9px rgba(249,115,22,.9))}`),
+    holeOver && `${P} [data-hole="${holeOver}"]{filter:drop-shadow(0 0 1.5px rgba(56,189,248,.95)) drop-shadow(0 0 2.5px rgba(56,189,248,.95)) drop-shadow(0 0 8px rgba(56,189,248,.8))}`
+  ].filter(Boolean).join("");
   const toolbar = editing && designSel && selBox && !typing ? (
     <PieceToolbar t={t} id={designSel} onGrow={grow} onGrowLive={growLive} onPreviewFont={previewFont} onEditText={() => startTyping(designSel)} onDone={() => setEd({ designSel: null })} onPanel={setPanelOpen} docked={compact} drawn={drawn} />
   ) : null;
@@ -1020,6 +1088,11 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
           the map's scale is, zoom down the right) */}
       {phonePage && corner && !designSel && <div className="absolute left-2 z-20 max-w-[calc(100%-76px)] flex" style={{ top: topInset + 2 }}>{corner}</div>}
       {phoneControls}
+      {compact && editing && designSel?.startsWith("hole:") && (
+        <div ref={dock} className="absolute inset-x-0 bottom-0 z-30 flex flex-col items-center">
+          <HolePanel holeId={designSel.slice(5)} bar />
+        </div>
+      )}
       {compact && toolbar && (
         <div ref={dock} className={phonePage ? "absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-1.5" : "absolute inset-x-2 bottom-2 z-30 flex flex-col items-center gap-1"}>
           {!panelOpen && (note || hint) && <div className="pointer-events-none rounded-full bg-black/55 px-2.5 py-0.5 text-[11.5px] text-zinc-200 text-center" data-testid="phone-hint">{note ?? hint}</div>}
@@ -1053,7 +1126,11 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
                 <span className="rounded-full bg-orange-500 text-zinc-950 text-[11px] font-bold px-2 py-0.5 shadow whitespace-nowrap">Add a link</span>
               </div>
             ))}
-            {(editing || general) && hover && hover.id !== designSel && [hover.box, ...(hover.copies ?? [])].map((hb, i) => (
+            {editing && hover?.id.startsWith("hole:") && hover.id !== designSel && (
+              <div ref={holeTag} className="absolute pointer-events-none glass rounded-full px-2.5 py-1 text-[12px] font-semibold text-zinc-50 whitespace-nowrap" style={{ left: hover.box.x * k + 14, top: hover.box.y * k + 16 }} data-testid="hole-hover">Hole {holeNumber(live, hover.id.slice(5))}</div>
+            )}
+            {editing && holeLit && <style>{holeLit}</style>}
+            {(editing || general) && hover && !hover.id.startsWith("hole:") && hover.id !== designSel && [hover.box, ...(hover.copies ?? [])].map((hb, i) => (
               <div key={i} className="absolute pointer-events-none rounded-[2px]" data-testid={i ? "page-hover-copy" : "page-hover"} style={{ left: hb.x * k - 2, top: hb.y * k - 2, width: hb.w * k + 4, height: hb.h * k + 4, outline: "1.5px solid rgba(56,189,248,.9)" }} />
             ))}
             {editing && designSel && selBox && copyBoxes.map((cb, i) => (

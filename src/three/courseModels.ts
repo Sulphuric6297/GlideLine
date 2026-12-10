@@ -2,8 +2,12 @@
 // zone signs, benches, cans, kiosks and so on. Built from simple shapes; materials are shared.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES } from "../constants";
-import type { AmenityKind, TeeItem } from "../types";
+import { AMENITY_KINDS, TEE_LEVELS, TEE_SURFACES, moundRise, mountFillOf, mountLengthOf, mountOf, mountTurns, mountWidthOf, pyramidShape, PYRAMID_ROUND } from "../constants";
+import type { AmenityKind, BasketItem, RockItem, TeeItem } from "../types";
+import { createRock, rockShape } from "./rocks";
+import { builtMaterial } from "./structures";
+import { barkMaterial } from "./treeKit";
+import { ezBarkMaps } from "./ezShapes";
 
 const mats = new Map<string, THREE.Material>();
 const mat = (key: string, make: () => THREE.Material) => {
@@ -259,6 +263,13 @@ const makeBasketShapes = () => {
   const lips = merge([ring(BAND_R, 0.028, TOP, 64), ring(BAND_R, 0.028, BAND, 64)]);
   return {
     pole: shared(pole),
+    // (a hung basket's: from just under its tray up, no pole to the ground)
+    poleHung: shared(merge([
+      new THREE.CylinderGeometry(POLE_R, POLE_R, TOP - TRAY + 0.3, 14).translate(0, (TOP + TRAY - 0.3) / 2, 0),
+      new THREE.CylinderGeometry(0.11, 0.11, 0.32, 14).translate(0, TRAY - 0.16, 0),
+      new THREE.CylinderGeometry(0.115, 0.115, 0.12, 14).translate(0, COLLAR, 0),
+      new THREE.SphereGeometry(0.1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, TOP + 0.01, 0)
+    ])),
     steel: shared(merge(steel)),
     links: shared(merge(links)),
     strands: shared(merge(strands)),
@@ -315,8 +326,11 @@ const bandMaterial = (color: string, number?: string) =>
 
 /** A basket at real size (about 4.7 ft tall): pole, wire tray, chains and a colored top band
  * with the hole's number. */
-export const createBasket = (bandColor: string, number?: string) => {
-  const shapes = (basketShapes ??= makeBasketShapes());
+export const createBasket = (bandColor: string, number?: string, on?: MountOf, look?: MountLook) => {
+  const all = (basketShapes ??= makeBasketShapes());
+  const mount = on ? mountOf(on) : null;
+  // (hung: no pole under its tray)
+  const shapes = mount === "hanging" ? { ...all, pole: all.poleHung } : all;
   // (galvanized steel, matte enough not to glare under a bright sky; chains a little brighter)
   const steel = std("#868d93", 0.48, 0.7);
   const chain = std("#a7adb2", 0.36, 0.85);
@@ -345,6 +359,510 @@ export const createBasket = (bandColor: string, number?: string) => {
   lod.addLevel(far, BASKET_NEAR);
   const g = new THREE.Group();
   g.add(lod);
+  if (on && mount) {
+    // (its foot is `raised` above the ground: what it stands on reaches down to it)
+    const under = createBasketMount(on, look);
+    under.position.y = -(on.raised ?? 0);
+    // (turned where it has a side to face; the basket itself is the same all round)
+    if (mountTurns(on)) under.rotation.y = (-(on.rotation ?? 0) * Math.PI) / 180;
+    g.add(under);
+  }
+  return g;
+};
+
+/** A point's own steady number, 0 to 1 (a boulder's lumps: the same every time it's made). */
+const lump = (x: number, y: number, z: number) => { const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return v - Math.floor(v); };
+
+/** What a raised basket stands on (ft, the ground at 0, its top at the basket's foot): a longer
+ * pole; a grassed mound; a stepped pyramid of timber, stone or concrete; a stump; a boulder; a deck
+ * on posts; or a timber frame it hangs from. Each goes a little into the ground, so a slope never
+ * shows under it. */
+/** What of a basket its mount is made from. */
+export type MountOf = Pick<BasketItem, "raised" | "mount" | "mountWidth" | "mountLength" | "mountTiers" | "mountMaterial" | "mountFill" | "mountStone" | "mountSeed" | "rotation">;
+export type MountLook = {
+  /** The ground's own grass, for a mound or a pyramid's grass (unset: plain green). */
+  grass?: THREE.Material;
+  /** The paths' own gravel and wood chips, for a pyramid's steps (unset: plain). */
+  gravel?: THREE.Material;
+  woodchips?: THREE.Material;
+  /** Called when a boulder's finer shape is ready. */
+  done?: () => void;
+};
+
+/** A box whose faces' pictures are in feet (the built materials repeat by the foot), the grain
+ * along its length; `up`: the grain runs up it (a post). */
+const ftBox = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0, up = false) => {
+  const mesh = box(w, h, d, m, x, y, z), uv = mesh.geometry.attributes.uv;
+  // (a box's faces in order: +x, -x, +y, -y, +z, -z; a beam along z has its grain along z)
+  const long = d > w, dims = [[d, h], [d, h], long ? [d, w] : [w, d], long ? [d, w] : [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
+    const i = f * 4 + k, flip = long && (f === 2 || f === 3), u0 = flip ? uv.getY(i) : uv.getX(i), v0 = flip ? uv.getX(i) : uv.getY(i);
+    const u = u0 * dims[f][0], v = v0 * dims[f][1];
+    if (up && f !== 2 && f !== 3) uv.setXY(i, v, u); else uv.setXY(i, u, v);
+  }
+  return mesh;
+};
+
+/** A square turf bank with its tread (ft): `a` its half-width at the bottom (`y0`), `b` at the top (`y1`). Lit
+ * a little more as the lawn round it is than as a block: its banks light and dark enough to show
+ * its steps, its sunny side never glaring. */
+const turfBank = (a: number, b: number, y0: number, y1: number, m: THREE.Material) => {
+  // (as turf lies: its corners rounded, see PYRAMID_ROUND, and its shoulder rolled over onto the tread)
+  const hgt = y1 - y0, s = Math.min(0.32, hgt * 0.35), dx = ((a - b) * s) / hgt;
+  const rings: [number, number][] = [[a, y0], [b + dx, y1 - s], [b + dx * 0.4, y1 - s * 0.36], [b - s * 0.3, y1 - s * 0.07], [Math.max(0.01, b - s * 0.9), y1], [0.01, y1]];
+  const N = 48, pos: number[] = [], idx: number[] = [];
+  for (const [hw, y] of rings) for (let k = 0; k < N; k++) {
+    const t = (k / N) * Math.PI * 2, c = Math.cos(t), sn = Math.sin(t);
+    const r = hw / Math.pow(Math.pow(Math.abs(c), PYRAMID_ROUND) + Math.pow(Math.abs(sn), PYRAMID_ROUND), 1 / PYRAMID_ROUND);
+    pos.push(r * c, y, r * sn);
+  }
+  for (let j = 0; j < rings.length - 1; j++) for (let k = 0; k < N; k++) {
+    const p = j * N + k, q = j * N + ((k + 1) % N);
+    idx.push(p, p + N, q, q, p + N, q + N);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const nor = geo.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.55).add(new THREE.Vector3(0, 0.45, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
+  return new THREE.Mesh(geo, m);
+};
+
+/** A stump's cut top, as a sawn trunk's is after a few years out of doors: pale sapwood round
+ * darker heartwood, rings a little off center and off round, an oak's pale rays, checks out from
+ * the pith and in from the bark, the saw's marks and the line where its two cuts met, grey where it
+ * has weathered, dirt, moss on its damp side, and its bark round it. Drawn to the picture's edge:
+ * the top's outline is the trunk's own, and the picture is stretched to it. */
+let endGrainTex: THREE.Texture | null = null;
+const END_WOOD = 0.972;
+const endGrain = () => mat("mount:endgrain", () => {
+  if (!endGrainTex && typeof document !== "undefined") {
+    // (drawn 512 across and made twice that: a wide stump's top is seen from a step away)
+    const S = 512, C = S / 2, Z = 2, c = document.createElement("canvas");
+    c.width = c.height = S * Z;
+    const g = c.getContext("2d")!, px = C + 26, py = C - 17, TAU = Math.PI * 2;
+    g.scale(Z, Z);
+    // (a ring `f` of the way out: round the pith at first, round the trunk's middle by the bark)
+    const at = (f: number, a: number): [number, number] => {
+      const k = 1 + f * (0.03 * Math.sin(2 * a + 0.7) + 0.02 * Math.sin(3 * a + 2.1) + 0.01 * Math.sin(5 * a + 4));
+      return [px + (C - px) * f + Math.cos(a) * C * f * k, py + (C - py) * f + Math.sin(a) * C * f * k];
+    };
+    const ring = (f: number, a0 = 0, a1 = TAU) => {
+      g.beginPath();
+      for (let i = 0; i <= 120; i++) { const [x, y] = at(f, a0 + (i / 120) * (a1 - a0)); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+      if (a1 - a0 >= TAU) g.closePath();
+    };
+    // (where the wood ends and the bark begins: the bark thicker here, thinner there)
+    const woodAt = (a: number) => END_WOOD - 0.006 + 0.01 * Math.sin(5 * a + 1) + 0.006 * Math.sin(11 * a + 3);
+    const rim = () => {
+      g.beginPath();
+      for (let i = 0; i <= 180; i++) { const a = (i / 180) * TAU, [x, y] = at(woodAt(a), a); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+      g.closePath();
+    };
+    // (the bark the trunk's own grey brown, so the cut's edge is the trunk's, not a lid on it)
+    g.fillStyle = "#463a2d";
+    g.fillRect(0, 0, S, S);
+    // (the bark's own furrows, seen end on)
+    for (let i = 0; i < 26; i++) {
+      // (stretches of it darker or paler)
+      const a = lump(i, 8, 1) * TAU, wide = 0.1 + 0.3 * lump(i, 3, 2);
+      g.strokeStyle = i % 2 ? "rgba(40,30,21,.34)" : "rgba(132,116,94,.2)";
+      g.lineWidth = C * 0.14;
+      g.beginPath(); g.arc(C, C, C * 0.95, a, a + wide); g.stroke();
+    }
+    for (let i = 0; i < 150; i++) {
+      // (its furrows: bunched here and sparse there, some deep, some a nick at the edge)
+      const a = (lump(i, 1, 7) + 0.05 * Math.sin(i * 0.9)) * TAU, r0 = C * (0.94 + 0.04 * lump(i, 6, 4) * lump(i, 2, 9)), r1 = C * (0.96 + 0.08 * lump(i, 2, 3));
+      g.strokeStyle = i % 3 ? `rgba(30,21,14,${0.3 + 0.35 * lump(i, 4, 4)})` : "rgba(140,122,98,.22)";
+      g.lineWidth = 0.7 + lump(i, 5, 5) * lump(i, 5, 6) * 5.5;
+      g.beginPath(); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1, C + Math.sin(a + 0.03 * (lump(i, 3, 3) - 0.5)) * r1); g.stroke();
+    }
+    rim();
+    g.fillStyle = "#b9a07c";
+    g.fill();
+    g.save();
+    rim();
+    g.clip();
+    // (heartwood: darker, its edge soft)
+    for (let i = 0; i < 7; i++) { ring(0.68 - i * 0.03); g.fillStyle = "rgba(122,84,50,.2)"; g.fill(); }
+    // (a year's ring: its late wood a dark line, the years uneven; tighter toward the bark)
+    for (let f = 0.02, i = 0; f < END_WOOD; i++) {
+      ring(f);
+      g.strokeStyle = `rgba(82,56,32,${0.2 + 0.42 * lump(i, 7, 1)})`;
+      g.lineWidth = 0.7 + lump(i, 3, 9) * 1.6;
+      g.stroke();
+      f += (0.011 + 0.024 * lump(i, 5, 2)) * (f < 0.35 ? 1.35 : f > 0.75 ? 0.7 : 1);
+    }
+    // (rays: fine pale lines out across the rings)
+    for (let i = 0; i < 170; i++) {
+      const a = lump(i, 1, 3) * TAU, r0 = C * (0.06 + 0.55 * lump(i, 2, 4)), r1 = Math.min(C * 0.8, r0 + C * (0.06 + 0.26 * lump(i, 6, 6)));
+      g.strokeStyle = "rgba(232,212,170,.17)";
+      g.lineWidth = 0.9;
+      g.beginPath(); g.moveTo(px + Math.cos(a) * r0, py + Math.sin(a) * r0); g.lineTo(px + Math.cos(a) * r1, py + Math.sin(a) * r1); g.stroke();
+    }
+    // (the saw's marks: nearly straight, all one way)
+    for (let i = 0; i < 46; i++) {
+      const y = i * 11.5 + lump(i, 8, 8) * 9;
+      g.strokeStyle = `rgba(62,44,28,${0.11 + 0.16 * lump(i, 9, 2)})`;
+      g.lineWidth = 0.8 + lump(i, 4, 4) * 2.2;
+      g.beginPath(); g.moveTo(0, y); g.quadraticCurveTo(C, y + 14 + lump(i, 2, 9) * 8, S, y + 5); g.stroke();
+    }
+    // (where the saw's two cuts met: a line across, the wood past it a shade paler and its fibers torn)
+    const meetY = C * 1.5;
+    g.fillStyle = "rgba(226,208,172,.13)";
+    g.fillRect(0, meetY, S, S - meetY);
+    for (let i = 0; i < 90; i++) {
+      const x = lump(i, 2, 5) * S;
+      g.strokeStyle = `rgba(48,34,22,${0.18 + 0.3 * lump(i, 4, 1)})`;
+      g.lineWidth = 0.8 + lump(i, 6, 3);
+      g.beginPath(); g.moveTo(x, meetY - 1 + Math.sin(x * 0.03) * 2); g.lineTo(x + (lump(i, 1, 1) - 0.5) * 3, meetY + 3 + lump(i, 3, 8) * 9 + Math.sin(x * 0.03) * 2); g.stroke();
+    }
+    g.strokeStyle = "rgba(38,27,17,.6)";
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (let x = 0; x <= S; x += 8) { const y = meetY + Math.sin(x * 0.03) * 2 + (lump(x, 1, 4) - 0.5) * 1.6; if (x) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.stroke();
+    // (weathered: grey in patches, stained dark in others, greyer toward the bark)
+    for (let i = 0; i < 24; i++) {
+      const x = lump(i, 3, 1) * S, y = lump(i, 1, 6) * S, r = 36 + lump(i, 7, 7) * 96, w = g.createRadialGradient(x, y, 0, x, y, r);
+      const tone = i % 3 ? "138,132,122" : "66,49,34";
+      w.addColorStop(0, `rgba(${tone},${0.16 + 0.2 * lump(i, 2, 2)})`);
+      w.addColorStop(1, `rgba(${tone},0)`);
+      g.fillStyle = w;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    g.fillStyle = "rgba(128,123,114,.27)";
+    g.fillRect(0, 0, S, S);
+    const edge = g.createRadialGradient(C, C, C * 0.4, C, C, C * END_WOOD);
+    edge.addColorStop(0, "rgba(112,106,96,0)");
+    edge.addColorStop(1, "rgba(94,88,78,.72)");
+    g.fillStyle = edge;
+    g.fillRect(0, 0, S, S);
+    // (moss and algae where it stays damp: one side, out by the bark)
+    for (let i = 0; i < 12; i++) {
+      const a = 2.25 + (lump(i, 5, 7) - 0.5) * 2.1, [x, y] = at(0.66 + 0.26 * lump(i, 2, 6), a), r = 12 + lump(i, 9, 4) * 30, w = g.createRadialGradient(x, y, 0, x, y, r);
+      w.addColorStop(0, `rgba(84,102,52,${0.26 + 0.22 * lump(i, 1, 8)})`);
+      w.addColorStop(1, "rgba(84,102,52,0)");
+      g.fillStyle = w;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < 260; i++) {
+      const a = 2.25 + (lump(i, 6, 2) - 0.5) * 2.4, [x, y] = at(0.6 + 0.33 * lump(i, 8, 3), a);
+      g.fillStyle = `rgba(${i % 4 ? "72,94,44" : "118,128,70"},${0.25 + 0.35 * lump(i, 3, 3)})`;
+      g.beginPath(); g.arc(x, y, 0.6 + lump(i, 7, 5) * 1.7, 0, TAU); g.fill();
+    }
+    // (dirt and grit settled on it)
+    for (let i = 0; i < 900; i++) {
+      const [x, y] = at(Math.sqrt(lump(i, 2, 2)) * END_WOOD, lump(i, 4, 6) * TAU);
+      g.fillStyle = `rgba(38,29,20,${0.12 + 0.28 * lump(i, 5, 9)})`;
+      g.beginPath(); g.arc(x, y, 0.4 + lump(i, 1, 9) * 1.3, 0, TAU); g.fill();
+    }
+    // (checks: opened as it dried, widest where they start, none straight)
+    const check = (x: number, y: number, a: number, len: number, wide: number) => {
+      const steps = 14;
+      for (let k = 0; k < steps; k++) {
+        const t = k / steps, bend = a + 0.3 * Math.sin(k * 1.1 + a * 5) + 0.16 * Math.sin(k * 2.3 + a), nx = x + Math.cos(bend) * (len / steps), ny = y + Math.sin(bend) * (len / steps);
+        g.strokeStyle = "rgba(26,17,10,.92)";
+        g.lineWidth = Math.max(0.5, wide * (1 - t));
+        g.lineCap = "round";
+        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        x = nx; y = ny;
+      }
+    };
+    for (const [a, len, wide] of [[0.5, 0.56, 4.4], [2.75, 0.5, 3.4], [4.35, 0.62, 3.9], [5.6, 0.3, 2.4]]) check(px, py, a, C * len, wide);
+    for (let i = 0; i < 11; i++) { const a = lump(i, 4, 9) * TAU, r = C * (woodAt(a) - 0.01); check(C + Math.cos(a) * r, C + Math.sin(a) * r, a + Math.PI, C * (0.1 + 0.18 * lump(i, 6, 1)), 2.8); }
+    // (and fine ones all over, each along a ray)
+    for (let i = 0; i < 30; i++) { const a = lump(i, 9, 9) * TAU, [x, y] = at(0.14 + 0.7 * lump(i, 3, 7), a); check(x, y, a, C * (0.03 + 0.1 * lump(i, 2, 8)), 1.5); }
+    // (a shake: the wood parted along a ring)
+    ring(0.5, 3.5, 4.5);
+    g.strokeStyle = "rgba(30,20,12,.75)";
+    g.lineWidth = 1.7;
+    g.stroke();
+    g.restore();
+    // (where bark meets wood: a dark line)
+    rim();
+    g.strokeStyle = "rgba(30,21,14,.72)";
+    g.lineWidth = 2.2;
+    g.stroke();
+    // (the wood's own grain: no two specks alike)
+    const img = g.getImageData(0, 0, S * Z, S * Z), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const k = (lump(i, 1, 2) - 0.5) * 24; d[i] += k; d[i + 1] += k; d[i + 2] += k; }
+    g.putImageData(img, 0, 0);
+    endGrainTex = new THREE.CanvasTexture(c);
+    endGrainTex.colorSpace = THREE.SRGBColorSpace;
+    endGrainTex.anisotropy = 8;
+    endGrainTex.userData.shared = true;
+  }
+  return new THREE.MeshStandardMaterial({ color: endGrainTex ? "#dcd6cc" : "#a88a63", map: endGrainTex, bumpMap: endGrainTex, bumpScale: 2, roughness: 0.95 });
+});
+
+/** What a raised basket stands on (ft, the ground at 0, its top at the basket's foot): a longer
+ * pole in a concrete footing; a grassed mound; a stepped pyramid of landscape timbers, stone or
+ * concrete; a stump; a boulder; a deck on posts; or a timber frame it hangs from. Built of the
+ * app's own materials (the deck builder's timber, boards, stone and concrete; the trees' bark; a
+ * rock). Each goes a little into the ground, so a slope never shows under it. */
+export const createBasketMount = (b: MountOf, look?: MountLook) => {
+  const g = new THREE.Group();
+  g.name = "mount";
+  const kind = mountOf(b), h = b.raised ?? 0, W = mountWidthOf(b), DEEP = 1.5;
+  const add = <T extends THREE.Mesh>(o: T) => { o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const timber = builtMaterial("timber"), deck = builtMaterial("deck"), stone = builtMaterial("stone"), concrete = builtMaterial("concrete");
+  const steel = std("#868d93", 0.48, 0.7);
+  // (the built concrete a shade down: in full sun a pale slab or footing glares)
+  const tinted = (key: string, color: string) => mat(key, () => { const m = (concrete as THREE.MeshStandardMaterial).clone(); m.color.set(color); m.userData.shared = true; return m; });
+  const poured = tinted("mount:poured", "#b9b6ae"), capstone = tinted("mount:capstone", "#a9a59b");
+  const lawn = () => look?.grass ?? mat("mount:grass", () => new THREE.MeshLambertMaterial({ color: "#5d7a3c", side: THREE.DoubleSide }));
+  if (kind === "pole") {
+    add(cyl(BASKET.POLE_R, BASKET.POLE_R, h + 0.5, steel, 0, -0.5, 0, 14));
+    // (its footing: a concrete collar at the ground, the sleeve the pole locks into)
+    add(cyl(0.62, 0.55, DEEP + 0.12, poured, 0, -DEEP, 0, 20));
+    add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.6, steel, 0, 0.05, 0, 14));
+  } else if (kind === "mound") {
+    // (a flat top for the basket, then an easy bell down to the ground and under it: see moundRise)
+    // (past its foot it eases on down into the ground: no edge where it meets it, on a slope either)
+    const R = W / 2, pts: THREE.Vector2[] = [new THREE.Vector2(R + 3, -DEEP), new THREE.Vector2(R + 1.4, -0.5), new THREE.Vector2(R + 0.5, -0.12)];
+    for (let i = 0; i <= 24; i++) { const r = R * (1 - i / 24); pts.push(new THREE.Vector2(r, moundRise(r, R, h))); }
+    const geo = new THREE.LatheGeometry(pts, 56), nor = geo.attributes.normal, v = new THREE.Vector3();
+    // (lit more as the lawn round it is than as a dome: its sunny side never glares, as the grass on it doesn't)
+    for (let i = 0; i < nor.count; i++) { v.fromBufferAttribute(nor, i).multiplyScalar(0.3).add(new THREE.Vector3(0, 0.7, 0)).normalize(); nor.setXYZ(i, v.x, v.y, v.z); }
+    const o = add(new THREE.Mesh(geo, lawn()));
+    o.name = "mound";
+    // (its own shade would stripe its easy slope)
+    o.castShadow = false;
+  } else if (kind === "pyramid") {
+    const s = pyramidShape(b), { n, th } = s, of = b.mountMaterial ?? "timber", filled = mountFillOf(b);
+    // (stone laid in courses a hand high, the same on every tier: the deck builder's wall stone, finer)
+    const coursed = mat("mount:coursed", () => {
+      const m = (stone as THREE.MeshStandardMaterial).clone();
+      if (m.map) { m.map = m.map.clone(); m.map.repeat.multiplyScalar(1.8); m.map.userData.shared = true; m.map.needsUpdate = true; }
+      m.userData.shared = true;
+      return m;
+    });
+    // (what fills a wood or stone frame's steps: packed gravel, wood chips, or the lawn)
+    const fill = filled === "grass" ? lawn() : filled === "woodchips" ? look?.woodchips ?? std("#7a5236", 1) : look?.gravel ?? std("#7b7468", 1);
+    // (the bottom tier's stone counts its courses from the ground up, as the tiers over it do from
+    // their own feet: what's buried isn't counted, or it showed other rows of the stone than they do)
+    const fromFoot = <T extends THREE.Mesh>(o: T, sunk: number) => {
+      const uv = o.geometry.attributes.uv;
+      if (sunk && of === "stone") for (let k = 0; k < 24; k++) if (k < 8 || k >= 16) uv.setY(k, uv.getY(k) - sunk);
+      return o;
+    };
+    for (let i = 0; i < n; i++) {
+      const w = s.width(i), y0 = i * th, low = i === 0 ? DEEP : 0;
+      if (of === "grass") {
+        // (a turf bank, its sides leaning in; the bottom one leans on down into the ground)
+        add(turfBank(w / 2 + (s.bank * low) / th, w / 2 - s.bank, y0 - low, y0 + th, lawn()));
+        continue;
+      }
+      if (of === "concrete" || filled === "slab") {
+        // (stone: each step capped with a slab a little proud of its wall; concrete poured, its own grey)
+        const cap = of === "stone" ? Math.min(0.17, th * 0.3) : 0;
+        add(fromFoot(ftBox(w, th - cap + low, w, of === "stone" ? coursed : poured, 0, y0 + (th - cap - low) / 2, 0), low));
+        if (cap) add(ftBox(w + 0.14, cap, w + 0.14, capstone, 0, y0 + th - cap / 2, 0));
+        continue;
+      }
+      // (landscape timbers about 6 in. square, laid in a square, each course lapping the one under it at the corners)
+      const rows = of === "stone" ? 1 : Math.max(1, Math.round(th / 0.5)), rh = th / rows, t = s.wall, gap = of === "stone" ? 0 : 0.02;
+      // (stone: a dry-laid wall round each step, as thick as a stone)
+      const wall = of === "stone" ? coursed : timber;
+      for (let r = 0; r < rows; r++) {
+        const y = y0 + r * rh + rh / 2, under = r === 0 ? low : 0, lap = (i + r) % 2 === 0;
+        for (const s of [-1, 1]) {
+          add(fromFoot(ftBox(lap ? w : w - 2 * t, rh - gap + under, t, wall, 0, y - under / 2, s * (w / 2 - t / 2)), under));
+          add(fromFoot(ftBox(t, rh - gap + under, lap ? w - 2 * t : w, wall, s * (w / 2 - t / 2), y - under / 2, 0), under));
+        }
+      }
+      if (w > 2 * t + 0.1) { const top2 = add(box(w - 2 * t + 0.02, th + low, w - 2 * t + 0.02, fill, 0, y0 + (th - low) / 2 - 0.05, 0)); top2.castShadow = false; }
+    }
+  } else if (kind === "stump") {
+    // (a tree's own trunk, cut off: the trees' photographed bark, laid as big as on a grown oak; a
+    // little out of round and swelling a little all the way down; at the ground its roots run out,
+    // each its own size and place, and on out under the turf)
+    const r = W / 2, TAU = Math.PI * 2, N = Math.min(144, Math.max(72, Math.round(TAU * r * 8))), maps = ezBarkMaps("oak");
+    // (a root every few feet round it, each a rounded ridge about as wide as it stands out, whatever
+    // the trunk's size: a big trunk has more roots, not bigger ones)
+    const rootN = Math.min(9, Math.max(4, Math.round((TAU * r) / 2.8))) + Math.round(lump(W, h, 1));
+    const roots = Array.from({ length: rootN }, (_, i) => ({ a: ((i + 0.15 + 0.7 * lump(W, i, 2)) / rootN) * TAU, s: 0.3 + 0.7 * lump(h, i, 3), w: Math.min(0.6, (0.58 + 0.3 * lump(W + h, i, 4)) / r) }));
+    const F = Math.min(h * 0.7, Math.max(0.6, r * 0.5)), reach = Math.min(0.4 * r, 0.4 + 0.1 * r) / r;
+    const out = (a: number, y: number) => {
+      const e = Math.min(1.25, Math.max(0, 1 - y / F)), t = Math.min(1, Math.max(0, 1 - y / h));
+      let root = 0;
+      for (const o of roots) { let d = Math.abs(a - o.a) % TAU; if (d > Math.PI) d = TAU - d; root = Math.max(root, o.s * Math.exp(-(d * d) / (o.w * o.w))); }
+      const round = 1 + 0.035 * Math.sin(2 * a + 1.3) + 0.022 * Math.sin(3 * a + 0.4) + 0.007 * Math.sin(9 * a + 2);
+      // (a root comes out of the trunk steadily and goes into the ground at that slope, not spreading flat over it)
+      return r * 0.9 * (1 + 0.09 * t * t) * round * (1 + e * e * 0.05 + Math.pow(e, 1.2) * reach * root);
+    };
+    // (its cut is never quite level, though level where the pole's plate sits; and the bark round it
+    // has worn back lower than the wood, raggedly)
+    const tiltA = lump(W, h, 5) * TAU, wear = Math.min(1, h / 0.8);
+    const cutY = (a: number, d: number) => h + Math.cos(a - tiltA) * Math.min(d, 2.5) * 0.02;
+    const rag = (a: number, k: number) => wear * (0.03 + 0.03 * (0.5 + 0.5 * Math.sin(7 * a + 1.1)) + 0.028 * (0.5 + 0.5 * Math.sin(13 * a + 4.2)) + 0.03 * lump(k % N, W, 8));
+    // (the bark's picture goes round it a whole number of times, each about 8 to 14 ft of trunk, and
+    // about as far along it: its furrows as wide and as long as on the oaks' own
+    // trunks; measured down the trunk's own face from the cut, so it lies no longer over a root
+    // than on the trunk above)
+    const around = Math.max(1, Math.round((TAU * r) / 11)), TILE = (TAU * r) / around / 1.1;
+    const ys = [-DEEP, -0.6, -0.2, 0, F * 0.1, F * 0.2, F * 0.35, F * 0.5, F * 0.65, F * 0.8, F];
+    for (let y = F + 0.4; y < h - 0.3; y += 0.4) ys.push(y);
+    ys.push(h);
+    const levels = [...new Set(ys.filter(y => y <= h).map(y => Math.round(y * 1000) / 1000))].sort((p, q) => p - q), L = levels.length;
+    const pos: number[] = [], col: number[] = [], idx: number[] = [];
+    for (let j = 0; j < L; j++) for (let k = 0; k <= N; k++) {
+      const a = (k / N) * TAU, d = out(a, levels[j]), y = j === L - 1 ? cutY(a, d) - rag(a, k) : levels[j];
+      pos.push(Math.cos(a) * d, y, Math.sin(a) * d);
+      // (damp and dark by the ground, as a trunk's foot is)
+      const lit = 0.55 + 0.45 * Math.min(1, Math.max(0, y / 1.1));
+      col.push(lit, lit, lit);
+    }
+    const uvs = new Float32Array(L * (N + 1) * 2);
+    for (let k = 0; k <= N; k++) {
+      let run = h - pos[((L - 1) * (N + 1) + k) * 3 + 1];
+      for (let j = L - 1; j >= 0; j--) {
+        const i = (j * (N + 1) + k) * 3, q = i + (N + 1) * 3;
+        if (j < L - 1) run += Math.hypot(pos[i] - pos[q], pos[i + 1] - pos[q + 1], pos[i + 2] - pos[q + 2]);
+        uvs[(i / 3) * 2 + 1] = 1 - run / TILE;
+      }
+    }
+    // (and round it by each level's own outline, not by the angle: a root's flanks, long for their
+    // angle, get their share of the picture, and its furrows follow the roots out)
+    for (let j = 0; j < L; j++) {
+      const at = (k: number) => (j * (N + 1) + k) * 3, girth = [0];
+      for (let k = 1; k <= N; k++) girth.push(girth[k - 1] + Math.hypot(pos[at(k)] - pos[at(k - 1)], pos[at(k) + 2] - pos[at(k - 1) + 2]));
+      for (let k = 0; k <= N; k++) uvs[(j * (N + 1) + k) * 2] = (girth[k] / girth[N]) * around;
+    }
+    for (let j = 0; j < L - 1; j++) for (let k = 0; k < N; k++) {
+      const p = j * (N + 1) + k, q = p + N + 1;
+      idx.push(p, q, p + 1, p + 1, q, q + 1);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    // (no crease where the bark's picture comes round to its start)
+    const v = new THREE.Vector3(), w = new THREE.Vector3();
+    const joined = (nor: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, rows: number) => {
+      for (let j = 0; j < rows; j++) {
+        const p = j * (N + 1), q = p + N;
+        v.fromBufferAttribute(nor, p).add(w.fromBufferAttribute(nor, q)).normalize();
+        nor.setXYZ(p, v.x, v.y, v.z); nor.setXYZ(q, v.x, v.y, v.z);
+      }
+    };
+    joined(geo.attributes.normal, L);
+    const bark = maps
+      ? mat("mount:stumpbark", () => {
+        // (its own copies of the trees' bark pictures: each tree as it grows sets how big they lie
+        // on every trunk, and a stump's bark changed size with the last one grown, a join down one
+        // side; and read sharper, a root's bark lying at a slant to the eye)
+        const own = (t: THREE.Texture | null) => {
+          if (!t) return null;
+          const c = t.clone();
+          c.wrapS = c.wrapT = THREE.RepeatWrapping;
+          c.repeat.set(1, 1);
+          c.offset.set(0, 0);
+          c.anisotropy = 8;
+          c.userData.shared = true;
+          c.needsUpdate = true;
+          return c;
+        };
+        // (drawn after the ground's own layers, as a mound is: the hill shading floats a hair over the ground and laid a pale line round its foot)
+        return new THREE.MeshPhongMaterial({ map: own(maps.map), normalMap: own(maps.normalMap), aoMap: own(maps.aoMap), shininess: 2, color: "#b9b1a6", vertexColors: true, transparent: true, forceSinglePass: true });
+      })
+      : barkMaterial();
+    add(new THREE.Mesh(geo, bark));
+    // (its cut top: to the trunk's own outline there, the wood flat, its edge eased, the thin bark round it falling away to its worn edge)
+    const fs = [0.001, 0.3, 0.6, 0.88, 0.94, 0.974, 1], wornAt = [0, 0, 0, 0, 0.04, 0.28, 1], tp: number[] = [], tu: number[] = [], ti: number[] = [];
+    fs.forEach((f, j) => {
+      for (let k = 0; k <= N; k++) {
+        const a = (k / N) * TAU, d = out(a, h) * f;
+        tp.push(Math.cos(a) * d, cutY(a, d) - rag(a, k) * wornAt[j], Math.sin(a) * d);
+        tu.push(0.5 + 0.5 * f * Math.cos(a), 0.5 + 0.5 * f * Math.sin(a));
+      }
+    });
+    for (let j = 0; j < fs.length - 1; j++) for (let k = 0; k < N; k++) {
+      const p = j * (N + 1) + k, q = p + N + 1;
+      ti.push(p, q + 1, q, p, p + 1, q + 1);
+    }
+    const top = new THREE.BufferGeometry();
+    top.setAttribute("position", new THREE.Float32BufferAttribute(tp, 3));
+    top.setAttribute("uv", new THREE.Float32BufferAttribute(tu, 2));
+    top.setIndex(ti);
+    top.computeVertexNormals();
+    joined(top.attributes.normal, fs.length);
+    const cap = add(new THREE.Mesh(top, endGrain()));
+    cap.castShadow = false;
+    // (its shade on the ground against its foot, where the light never reaches: dark at the bark,
+    // fading out over a foot or so, its edge wandering; no hard line where trunk meets lawn, seen
+    // from above either. The grass round it is the lawn's own, left long where no mower reaches:
+    // see grassMaps)
+    const sp: number[] = [], sc: number[] = [], si: number[] = [];
+    const rows: [number, number, number, number][] = [[0, 0, 0.2, 0], [0.04, 0.1, 0.045, 0.62], [0.32, 0.22, 0.035, 0.3], [0.8, 0.4, 0.005, 0]];
+    rows.forEach(([far, wander, y, dark], j) => {
+      for (let k = 0; k <= N; k++) {
+        const a = (k / N) * TAU, n1 = 0.5 + 0.25 * Math.sin(5 * a + tiltA) + 0.25 * Math.sin(11 * a + 2 * tiltA);
+        const d = j === 0 ? out(a, y) + 0.012 : out(a, 0) + far + wander * n1;
+        sp.push(Math.cos(a) * d, y, Math.sin(a) * d);
+        sc.push(1, 1, 1, dark * (0.8 + 0.2 * n1));
+      }
+    });
+    for (let j = 0; j < rows.length - 1; j++) for (let k = 0; k < N; k++) {
+      const p = j * (N + 1) + k, q = p + N + 1;
+      si.push(p, p + 1, q, p + 1, q + 1, q);
+    }
+    const shadeGeo = new THREE.BufferGeometry();
+    shadeGeo.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    shadeGeo.setAttribute("color", new THREE.Float32BufferAttribute(sc, 4));
+    shadeGeo.setIndex(si);
+    const shade = new THREE.Mesh(shadeGeo, mat("mount:stumpshade", () => new THREE.MeshBasicMaterial({ color: "#11160b", vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    shade.name = "shade";
+    // (never picked: a click on the ground beside a stump is a click on the ground)
+    shade.raycast = () => {};
+    g.add(shade);
+    // (the pole's foot: a steel plate lagged down to the wood, the pole in its collar)
+    add(cyl(0.34, 0.34, 0.035, steel, 0, h, 0, 24));
+    add(cyl(BASKET.POLE_R * 1.7, BASKET.POLE_R * 1.7, 0.3, steel, 0, h, 0, 14));
+    for (let k = 0; k < 4; k++) { const a = (k + 0.5) * (Math.PI / 2); add(cyl(0.035, 0.035, 0.03, steel, Math.cos(a) * 0.26, h + 0.03, Math.sin(a) * 0.26, 6)); }
+  } else if (kind === "boulder") {
+    // (one of the app's own rocks, well into the ground so the grass laps up it, stretched so its top by the pole is at the basket's foot)
+    const it: RockItem = { id: "", type: "rock", kind: "boulder", stone: b.mountStone ?? "granite", x: 0, y: 0, rotation: 0, length: W, width: W * 0.86, height: h * 1.75, buried: 0.44, edges: 0.35, seed: b.mountSeed ?? 1 + Math.round(lump(W, h, 3) * 60) };
+    const pos = rockShape(it, 0.42).attributes.position;
+    let top = 0;
+    for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i), pos.getZ(i)) < Math.max(0.5, W * 0.1)) top = Math.max(top, pos.getY(i));
+    const rock = createRock(it, look?.done);
+    rock.scale.y = top > 0.2 ? (h + 0.04) / top : 1;
+    g.add(rock);
+  } else if (kind === "platform") {
+    // (a deck: boards on joists, a rim joist round its edge, a post at each corner braced each way)
+    const t = 0.13, L = mountLengthOf(b), ex = W / 2 - 0.45, ez = L / 2 - 0.45, rim = 0.62;
+    // (its boards run across its shorter side)
+    const top = add(ftBox(L >= W ? L : W, t, L >= W ? W : L, deck, 0, h - t / 2, 0));
+    if (L >= W) top.rotation.y = Math.PI / 2;
+    for (const s2 of [-1, 1]) { add(ftBox(W - 0.1, rim, 0.17, timber, 0, h - t - rim / 2, s2 * (L / 2 - 0.14))); add(ftBox(0.17, rim, L - 0.1, timber, s2 * (W / 2 - 0.14), h - t - rim / 2, 0)); }
+    for (let j = 1; j < Math.round(W / 1.33); j++) add(ftBox(0.13, rim - 0.06, L - 0.4, timber, -W / 2 + (j * W) / Math.round(W / 1.33), h - t - rim / 2, 0)).castShadow = false;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      add(ftBox(0.5, h + DEEP - t, 0.5, timber, sx * ex, (h - t - DEEP) / 2, sz * ez, true));
+      const k = Math.min(1.6, h - t - rim - 0.3, Math.min(ex, ez) * 0.8);
+      if (k > 0.6) {
+        const along = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * (ex - k / 2), h - t - rim - k / 2, sz * ez, true));
+        along.rotation.z = sx * (Math.PI / 4);
+        const across = add(ftBox(0.2, k * Math.SQRT2, 0.2, timber, sx * ex, h - t - rim - k / 2, sz * (ez - k / 2), true));
+        across.rotation.x = -sz * (Math.PI / 4);
+      }
+    }
+  } else if (kind === "hanging") {
+    // (a timber frame over it: two posts, a beam past them, knee braces; a chain from an eye bolt to its cap)
+    const H = h + BASKET.TOP + 2.2, half = W / 2, p = 0.5;
+    for (const s of [-1, 1]) {
+      add(ftBox(p, H + DEEP, p, timber, s * half, (H - DEEP) / 2, 0, true));
+      const brace = add(ftBox(0.3, 2.3, 0.3, timber, s * (half - 0.82), H - 0.82, 0, true));
+      brace.rotation.z = s * (Math.PI / 4);
+    }
+    add(ftBox(half * 2 + 1.6, 0.6, 0.55, timber, 0, H + 0.3, 0));
+    add(cyl(0.035, 0.035, H - (h + BASKET.TOP), steel, 0, h + BASKET.TOP, 0, 6));
+    add(cyl(0.1, 0.1, 0.08, steel, 0, H - 0.08, 0, 10));
+  }
   return g;
 };
 

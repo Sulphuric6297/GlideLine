@@ -15,7 +15,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { INK, MANDO, RESTRICTED, amenitySymbol, dropZoneSymbol, symbolSvg } from "../lib/symbols";
-import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER } from "../constants";
+import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, EYE_HEIGHT_FT, mountTurns, mountWidthOf, pyramidShape, LINE_KINDS, OBJECT_ELEVATION_OFFSET, PATH_SURFACES, STAND_HERE, STAND_NEAR_FT, STRUCTURE_KINDS, TEE_LEVELS, clamp, ROCK_KINDS, ROCK_LOOKS, stoneShown, STEEP_NEVER, mountOf } from "../constants";
 import { FAIRWAY_STATIONS, wallThick, bendOwner, beyondSides, areaObEdges, areaRing, isRing, ringStretch, sharedWalks, teeLines, walkRoutes, autoWalks, areaCurves, areaPath, basketFor, basketHoles, curves, fairwayOutline, mergeStretches, obFor, obPicked, obRanges, widthAlong, widthFactors, widthsWithEnd, widthsWithPoint, widthsWithout, widthVaries, holeLabel, fairwayShiftAt, fairwayWidthAt, linePath, stationsOf, withStation, withoutStation, holeBaskets, holeNumber, holeTees, teeAim, throwLine, amenityMarked, lineLoops, stairsOnPaths } from "../lib/course";
 import { boundsOf, centroid, dist, distanceToPath, inBounds, nearestAlong, offsetPath, pathLength, pointAlong, pointBoundsGap, pointInPolygon, polygonArea, simplify, smoothPath, subPath } from "../lib/geom";
 import { isOutOfPlay, parForDistance } from "../lib/holeStats";
@@ -24,7 +24,7 @@ import { waterLevel, waterOutline, withWaterBeds } from "../lib/waterBed";
 import { conifersOf, treeMixOf } from "../lib/landscapes";
 import { LOOK_LABEL, sharesOf, standShares, type TreeLookId } from "../lib/treeMix";
 import { fmtArea, fmtDist, fmtElev } from "../lib/units";
-import { BASKET_BAND, createAmenity, createBasket, createDropZone, createMando, createTeePad, fitTeePad } from "../three/courseModels";
+import { BASKET_BAND, createAmenity, createBasket, createDropZone, createMando, createTeePad, fitTeePad, type MountLook } from "../three/courseModels";
 import { DrapeCache, drapedPoints, drapedPolygon, drapedRibbon } from "../three/drape";
 import { dab, strokeOutline } from "../lib/brush";
 import { disposeObjectDeep } from "../three/dispose";
@@ -45,7 +45,7 @@ import { foundAreas } from "../lib/undergrowth";
 import { GRASS, Grass, grassBlades, grassReach, type GrassQuality } from "../three/grass";
 import { Tufts } from "../three/tufts";
 import { setWaterSky, waterMaterial, waterUniforms } from "../three/water";
-import { addSurfaceDetail, groundShader, layerOf, type SurfaceLayer } from "../three/groundDetail";
+import { addGroundDetail, addSurfaceDetail, groundShader, layerOf, type SurfaceLayer } from "../three/groundDetail";
 import { softenShadows } from "../three/softShadows";
 import { treeNearFade } from "../three/ezShapes";
 import { createBlockWall, createFence, createStructure, onPartLoaded } from "../three/structures";
@@ -444,6 +444,7 @@ export class CourseView {
   // the first tilt)
   private readonly haze = new THREE.FogExp2(0xffffff, 0);
   private grassTerrainRef: unknown = null;
+  private grassMoundsRef: unknown = null;
   private grassPhoto: unknown = null;
   private grassSetting: GrassQuality | "auto" = "auto";
   private wind = true;
@@ -2940,6 +2941,17 @@ export class CourseView {
     sd.steepOwn.value = steepStone ? 1 : 0;
     if (steepStone) sd.steepStone.value.set(STONE_LOOK[steepStone].mean).multiplyScalar(STONE_K * STEEP_K);
     sd.steepPick.value = this.steepPicked ? 1 : this.steepHover ? 0.5 : 0;
+    // (what the ground shows where a mound or a grass pyramid stands: the painted map or the photo
+    // over it, as much as it covers the ground)
+    const shown = doc ? this.ground.paintedTexture ?? this.ground.photo : null;
+    this.lawn.lawnMap.value = shown;
+    if (doc) this.lawn.lawnRect.value.set(doc.background.rect.x, doc.background.rect.y, doc.background.rect.width, doc.background.rect.height);
+    this.lawn.lawnMix.value = !shown || !doc ? 0 : this.ground.paintedTexture ? 1 : clamp(doc.background.opacity, 0, 1);
+    // (and the hill shading laid over the ground: over them too, or they'd stand out brighter than the lawn)
+    const shading = doc ? this.ground.shading : null;
+    this.lawn.lawnShade.value = shading?.map ?? null;
+    this.lawn.lawnShadeOn.value = shading?.opacity ?? 0;
+    if (doc) this.lawn.lawnSite.value.set(doc.canvas.width, doc.canvas.height);
     if (!doc || ((!on || !q) && !grown)) {
       this.ground.detail.growOn.value = 0;
       this.grass.group.visible = false;
@@ -2977,6 +2989,18 @@ export class CourseView {
     if (this.grassTerrainRef !== doc.heights) {
       this.grassTerrainRef = doc.heights;
       this.grass.setTerrain(grassTerrain(doc));
+      this.grassMoundsRef = null;
+    }
+    // (the grass grows up over the basket mounds, as it does over the ground)
+    if (this.grassMoundsRef !== doc.course.items) {
+      this.grassMoundsRef = doc.course.items;
+      this.grass.setMounds(doc.course.items.flatMap(i => (i.type === "basket" && mountOf(i) === "mound" ? [{ x: i.x, y: i.y, r: mountWidthOf(i) / 2, h: i.raised ?? 0, ground: this.h(i.x, i.y) }] : [])));
+      // (and on the steps of the pyramids that have grass on them)
+      this.grass.setPyramids(doc.course.items.flatMap(i => {
+        if (i.type !== "basket" || mountOf(i) !== "pyramid") return [];
+        const s = pyramidShape(i);
+        return s.grassy ? [{ x: i.x, y: i.y, turn: i.rotation ?? 0, ground: this.h(i.x, i.y), ...s }] : [];
+      }));
     }
     const photo = this.ground.paintedTexture ?? (this.ground.photo && doc.background.opacity > 0.3 ? this.ground.photo : null);
     if (this.grassPhoto !== photo) {
@@ -3530,7 +3554,7 @@ export class CourseView {
     const doc = this.doc!;
     switch (item.type) {
       case "tee": return JSON.stringify([item.level, item.padLength, item.padWidth, item.surface, this.num(item.holeId)]);
-      case "basket": return JSON.stringify([doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId)]);
+      case "basket": return JSON.stringify([item.band ?? doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId), mountOf(item), item.raised, item.mountWidth, item.mountLength, item.mountTiers, item.mountMaterial, item.mountFill, item.mountStone, item.mountSeed, mountTurns(item) ? item.rotation : 0]);
       case "mando": return item.side;
       case "dropzone": return "dz";
       case "tree": return getTreeSignature(item as TreeItem) + item.id + (this.doc ? `|${this.doc.course.style.trees}|${this.doc.course.style.landscape ?? ""}|${this.doc.course.style.treeMix?.join() ?? ""}` : "");
@@ -3540,11 +3564,86 @@ export class CourseView {
     }
   }
 
+  /** A basket mound's grass: the ground's own color and, up close, its grass. */
+  private moundGrassOf: { color: string; m: THREE.Material } | null = null;
+  private readonly lawn = {
+    lawnMap: { value: null as THREE.Texture | null }, lawnRect: { value: new THREE.Vector4(0, 0, 1, 1) }, lawnMix: { value: 0 },
+    lawnShade: { value: null as THREE.Texture | null }, lawnShadeOn: { value: 0 }, lawnSite: { value: new THREE.Vector2(1, 1) },
+  };
+  private moundGrass() {
+    const color = this.doc!.groundColor;
+    if (this.moundGrassOf?.color !== color) {
+      // (the ground's own shade and shader, see ground.ts, and over it what the ground itself shows
+      // there, the painted map or the photo: a mound is the lawn's own green, whatever the lawn's
+      // is. The grass grows on it as on the ground: Grass.setMounds)
+      const hsl = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 });
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.max(hsl.h, 0.28), hsl.s * 0.85, hsl.l * 0.8).multiplyScalar(0.45), roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide,
+        // (drawn after the ground's own layers, the hill shading and the map, though nothing shows through it: those
+        // float a hair over the ground and would shade its foot a second time, a grey line round it)
+        transparent: true, forceSinglePass: true });
+      addGroundDetail(m, this.ground.detail);
+      const ground = m.onBeforeCompile, key = m.customProgramCacheKey;
+      m.onBeforeCompile = (shader, r) => {
+        ground.call(m, shader, r);
+        Object.assign(shader.uniforms, this.lawn);
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform sampler2D lawnMap; uniform vec4 lawnRect; uniform float lawnMix; uniform sampler2D lawnShade; uniform float lawnShadeOn; uniform vec2 lawnSite;")
+          // (laid on as the ground's own shading layer is: after the light and the tone, before the haze)
+          .replace("#include <colorspace_fragment>", `#include <colorspace_fragment>
+        if ( lawnShadeOn > 0.0 ) {
+          vec2 suv = vGroundW.xz / lawnSite;
+          if ( suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 ) {
+            vec4 hs = texture2D( lawnShade, vec2( suv.x, 1.0 - suv.y ) );
+            #if defined( TONE_MAPPING )
+            hs.rgb = toneMapping( hs.rgb );
+            #endif
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, linearToOutputTexel( vec4( hs.rgb, 1.0 ) ).rgb, hs.a * lawnShadeOn );
+          }
+        }`)
+          .replace("#include <color_fragment>", `#include <color_fragment>
+        if ( lawnMix > 0.0 ) {
+          vec2 luv = ( vGroundW.xz - lawnRect.xy ) / lawnRect.zw;
+          if ( luv.x >= 0.0 && luv.x <= 1.0 && luv.y >= 0.0 && luv.y <= 1.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, texture2D( lawnMap, vec2( luv.x, 1.0 - luv.y ) ).rgb, lawnMix );
+        }`);
+      };
+      m.customProgramCacheKey = () => `${key.call(m)}-lawn`;
+      this.moundGrassOf = { color, m };
+    }
+    return this.moundGrassOf.m;
+  }
+
+  /** What a basket's mount is drawn with of the course's own: the ground's grass, the paths' gravel and wood chips. */
+  private mountLook(b: BasketItem): MountLook | undefined {
+    const m = mountOf(b);
+    if (m === "mound") return { grass: this.moundGrass() };
+    if (m === "boulder") return { done: () => this.invalidate() };
+    if (m === "pyramid") return { grass: this.moundGrass(), gravel: this.fillLook("gravel"), woodchips: this.fillLook("woodchips") };
+    return undefined;
+  }
+  private fillLooks = new Map<string, THREE.Material>();
+  private fillLook(of: "gravel" | "woodchips") {
+    let m = this.fillLooks.get(of);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color: PATH_SURFACES[of].color, roughness: 1, metalness: 0, envMapIntensity: 0 });
+      addSurfaceDetail(m, this.ground.detail, layerOf(of === "gravel" ? "gravel" : "chips"));
+      if (of === "gravel") {
+        // (a shade down and greyer than a path's: a path lies half see-through on the ground, where
+        // this lies in full sun and went a pale sand)
+        const scan = m.onBeforeCompile, key = m.customProgramCacheKey, mm = m;
+        m.onBeforeCompile = (shader, r) => { scan.call(mm, shader, r); shader.fragmentShader = shader.fragmentShader.replace("#include <roughnessmap_fragment>", "diffuseColor.rgb *= vec3( 0.34, 0.355, 0.38 );\n#include <roughnessmap_fragment>"); };
+        m.customProgramCacheKey = () => `${key.call(mm)}-mountfill`;
+      }
+      m.userData.shared = true;
+      this.fillLooks.set(of, m);
+    }
+    return m;
+  }
+
   private buildObject(item: CourseItem): THREE.Object3D | null {
     const doc = this.doc!;
     switch (item.type) {
       case "tee": return createTeePad(item, this.num(item.holeId));
-      case "basket": return createBasket(doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId));
+      case "basket": return createBasket(item.band ?? doc.course.style.basketBand ?? BASKET_BAND, this.num(item.holeId), item, this.mountLook(item));
       case "mando": return createMando(item.side);
       case "dropzone": return createDropZone();
       case "tree": { const st = doc.course.style; return create3dTree(item, { color: st.trees, mix: treeMixOf(st) }); }
@@ -6726,9 +6825,23 @@ export class CourseView {
     // what a click means, and nothing near the eye gets a target bigger than a thumb)
     const eye = this.eye ?? this.mainEye();
     const pov = eye.cam === this.povCam;
+    // What a raised basket stands on (a pyramid, a mound, a deck, a frame) is the basket too: the
+    // nearest one the line of sight meets, as it's drawn
+    let mount: { id: string; t: number } | null = null;
+    for (const item of doc.course.items) {
+      if (item.type !== "basket" || !mountOf(item)) continue;
+      const under = this.objects.get(item.id)?.obj.getObjectByName("mount");
+      if (!under) continue;
+      const caster = new THREE.Raycaster(ray.origin.clone(), ray.direction.clone());
+      caster.camera = eye.cam;
+      const hit = caster.intersectObject(under, true)[0];
+      if (hit && (!mount || hit.distance < mount.t)) mount = { id: item.id, t: hit.distance };
+    }
+    if (mount && seen && seen.t < mount.t) mount = null;
     for (const item of doc.course.items) {
       if (item.type === "area" || item.type === "line" || item.type === "label" || item.type === "structure" || item.type === "tree") continue;
-      const a = new THREE.Vector3(item.x, this.h(item.x, item.y) + 1, item.y);
+      // (a basket's mark is where the basket is: up on its mount)
+      const a = new THREE.Vector3(item.x, this.h(item.x, item.y) + 1 + (item.type === "basket" ? item.raised ?? 0 : 0), item.y);
       if (pov && Math.hypot(a.x - eye.cam.position.x, a.z - eye.cam.position.z) < 15) continue;
       const s = this.project(a);
       if (!s) continue;
@@ -6742,6 +6855,8 @@ export class CourseView {
         if (!best || score < best.score) best = { id: item.id, score };
       }
     }
+    // (a mount right under the pointer comes before a mark beside it)
+    if (mount && (!best || best.id === mount.id || best.score > 0.45)) return mount.id;
     // (from the tee: a tree or roof right under the pointer comes before a mark beside it)
     if (pov && seen && (!best || best.score > 0.45)) return seen.id;
     if (best) return best.id;

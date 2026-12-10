@@ -5,10 +5,10 @@
 import { useState } from "react";
 import { ChevronRight, Eye, EyeOff, RotateCcw } from "lucide-react";
 import { TEE_LEVELS, TEE_ORDER } from "../constants";
-import { mapLayoutOf } from "../lib/course";
+import { holeNumber, mapLayoutOf } from "../lib/course";
 import { EARTH, LINE_CREAM, lineLookOf, lineStyleOf, mainLevelOf } from "../lib/mapSvg";
-import { useCourse } from "../state/course";
-import type { LineStyle, MapStyle, TeeLevel } from "../types";
+import { changeDoc, useCourse } from "../state/course";
+import type { CourseDoc, CourseItem, LineStyle, MapStyle, TeeItem, TeeLevel } from "../types";
 import { ColorInput } from "./ColorSwatches";
 import { setStyle, StyleSlider, type OnStyle } from "./DesignPanel";
 import { Thumbs } from "./MapLookPanel";
@@ -22,9 +22,37 @@ const LOOKS = [
 const DASH_LABEL = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" } as const;
 const commit = () => useCourse.getState().commit();
 
+/** The holes where a tee color's tee leaves its line off ("1, 2, 4–10"), in order. */
+const offHoles = (doc: CourseDoc, level: TeeLevel) => {
+  const ns = [...new Set(doc.items.filter((i): i is TeeItem => i.type === "tee" && i.level === level && !!i.noLine).map(t => holeNumber(doc, t.holeId)))].sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let i = 0; i < ns.length; i++) {
+    let j = i;
+    while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++;
+    runs.push(j - i >= 2 ? `${ns[i]}–${ns[j]}` : j > i ? `${ns[i]}, ${ns[j]}` : `${ns[i]}`);
+    i = j;
+  }
+  return { count: ns.length, list: runs.join(", ") };
+};
+/** Every tee of a color draws its line again, on every hole (one undo step). */
+const showOnEveryHole = (level: TeeLevel) =>
+  changeDoc(d => ({ items: d.items.map(i => (i.type === "tee" && i.level === level && i.noLine ? ({ ...i, noLine: undefined } as CourseItem) : i)) }));
+/** The holes with a tee of this color, in order, and whether its line is drawn there. */
+const holesOf = (doc: CourseDoc, level: TeeLevel) => {
+  const by = new Map<string, { n: number; on: boolean }>();
+  for (const t of doc.items) if (t.type === "tee" && t.level === level) {
+    const h = by.get(t.holeId), on = !t.noLine;
+    by.set(t.holeId, { n: holeNumber(doc, t.holeId), on: (h?.on ?? false) || on });
+  }
+  return [...by].map(([id, h]) => ({ id, ...h })).sort((a, b) => a.n - b.n);
+};
+/** One hole's tee of this color draws its line, or leaves it off (one undo step). */
+const setHoleLine = (level: TeeLevel, holeId: string, on: boolean) =>
+  changeDoc(d => ({ items: d.items.map(i => (i.type === "tee" && i.level === level && i.holeId === holeId ? ({ ...i, noLine: on ? undefined : true } as CourseItem) : i)) }));
+
 
 /** The line drawn small, as the map draws it, on a patch of woods. */
-function LineSample({ s, level, main, multi }: { s: MapStyle; level: TeeLevel; main: boolean; multi: boolean }) {
+export function LineSample({ s, level, main, multi }: { s: MapStyle; level: TeeLevel; main: boolean; multi: boolean }) {
   const ls = lineStyleOf(s, level, main, multi), d = "M5 22 C11 9 19 20 24 6";
   const dash = ls.dash === "dashed" ? "4.2 2.6" : ls.dash === "dotted" ? "0 4" : undefined;
   const w = 2.6 * ls.width * (s.lineWeight ?? 1);
@@ -101,7 +129,7 @@ export function MapLines({ s: given, set: setGiven, main }: { s?: MapStyle; set?
       <div className="rounded-[16px] bg-white/[0.06] overflow-hidden mb-3">
         {levels.map(l => {
           const main = l === mainLevel, ls = lineStyleOf(s, l, main, multi), own = s.lineStyles?.[l];
-          const isOpen = open === l, changed = !!own && Object.keys(own).length > 0;
+          const isOpen = open === l, changed = !!own && Object.keys(own).length > 0, off = offHoles(doc, l);
           const look0 = lineStyleOf({ ...s, lineStyles: undefined }, l, main, multi);
           const set = (patch: Partial<LineStyle>, history = true) => setLine(l, Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === look0[k as keyof LineStyle] ? undefined : v])), history);
           return (
@@ -109,7 +137,11 @@ export function MapLines({ s: given, set: setGiven, main }: { s?: MapStyle; set?
               <div className="flex items-center hover:bg-white/[0.04]">
                 <button className="flex-1 min-w-0 flex items-center gap-2.5 pl-3 py-2.5 text-left" aria-expanded={isOpen} onClick={e => { keep(e.currentTarget); setOpen(isOpen ? null : l); }} data-testid={`line-open-${l}`}>
                   <LineSample s={s} level={l} main={main} multi={multi} />
-                  <span className="text-[13.5px] font-medium text-zinc-100 truncate">{nameOf(l)}</span>
+                  <span className="min-w-0 flex flex-col">
+                    <span className="text-[13.5px] font-medium text-zinc-100 truncate">{nameOf(l)}</span>
+                    {/* (its tees that leave their line off a hole) */}
+                    {off.count > 0 && <span className="text-[12px] text-orange-300/90 truncate" data-testid={`line-off-${l}`}>Off on {off.count === 1 ? "1 hole" : `${off.count} holes`}</span>}
+                  </span>
                   {changed && <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" role="img" aria-label="Changed" title="Changed" />}
                   <span className="ml-auto text-[12.5px] text-zinc-400 shrink-0">{main ? "Main" : ls.hidden ? "Hidden" : DASH_LABEL[ls.dash]}</span>
                 </button>
@@ -126,6 +158,27 @@ export function MapLines({ s: given, set: setGiven, main }: { s?: MapStyle; set?
               </div>
               {isOpen && (
                 <div className="px-3 pb-3.5 pt-0.5" data-testid={`line-settings-${l}`}>
+                  {/* (its line hole by hole: each hole's number, lit where its line is drawn) */}
+                  <div className="mb-3" role="group" aria-label="Line on holes" data-testid={`line-holes-${l}`}>
+                    <div className="flex items-center mb-1.5">
+                      <span className="text-xs touch:text-[13px] text-zinc-400">Line on holes</span>
+                      {off.count > 0 && (
+                        <button className="ml-auto text-xs touch:text-[13px] text-orange-300 hover:text-orange-200 flex items-center gap-1 touch:py-1.5" onClick={() => showOnEveryHole(l)} data-testid={`line-show-all-${l}`}>
+                          <Eye size={12} /> Show on every hole
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-6 gap-1.5">
+                      {holesOf(doc, l).map(h => (
+                        <button key={h.id} aria-pressed={h.on} title={h.on ? `Hole ${h.n}: leave its line off` : `Hole ${h.n}: draw its line`}
+                          className={`relative h-8 touch:h-11 rounded-[9px] text-[13px] font-semibold tabular-nums transition-colors ${h.on ? "bg-white/[0.13] text-zinc-50 hover:bg-white/[0.18]" : "text-zinc-500 ring-1 ring-inset ring-white/[0.09] hover:text-zinc-300 hover:bg-white/[0.04]"}`}
+                          onClick={() => setHoleLine(l, h.id, !h.on)} data-testid={`line-hole-${l}-${h.n}`}>
+                          {h.n}
+                          {h.on && <span className="absolute left-1/2 -translate-x-1/2 bottom-[5px] touch:bottom-[7px] h-[2.5px] w-3.5 rounded-full" style={{ background: ls.color }} />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <ColorInput label="Color" value={own?.color} onChange={(v, live) => set({ color: v }, !live)} onDone={commit} palettes={palette}
                     natural={{ on: () => setLine(l, { color: undefined }), style: { background: look0.color }, label: "As the look" }} testid="line-color" />
                   <Field label="Line">

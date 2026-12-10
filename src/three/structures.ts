@@ -148,6 +148,9 @@ const painters: Record<MatKey, () => THREE.Texture | null> = {
 };
 
 const mats = new Map<MatKey, THREE.Material>();
+/** The built things' own materials (weathered deck boards, timber, stone, concrete), their
+ * pictures repeating by the foot: for whatever else is built of them (a basket's mount). */
+export const builtMaterial = (key: MatKey) => material(key);
 const material = (key: MatKey) => {
   let m = mats.get(key);
   if (m) return m;

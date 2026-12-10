@@ -1,6 +1,6 @@
 // Data exports: GPS files (GeoJSON, KML for Google Earth, GPX for a phone or GPS when staking out
 // positions), the hole list as CSV, the stake-out list, and the parts list with a cost estimate.
-import { AMENITY_KINDS, AREA_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS, TEE_SURFACES } from "../constants";
+import { BASKET_MOUNTS, MOUNT_MATERIALS, AMENITY_KINDS, AREA_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS, TEE_SURFACES } from "../constants";
 import type { AmenityItem, AreaItem, BasketItem, CourseDoc, CourseItem, CourseRules, DropZoneItem, Hole, Layout, LineItem, MandoItem, P, TeeItem, TreeItem, Units } from "../types";
 import { areaPath, belongsTo, fairwayOutline, holeBaskets, holeNumber, holeTees, linePath, obRanges } from "./course";
 import { pathLength, pathTouchesPolygon, pointInPolygon, smoothPath } from "./geom";
@@ -231,7 +231,7 @@ export const stakeOutCsv = (doc: CourseDoc) => {
       rows.push([num, what, g ? r6(g.lat) : "", g ? r6(g.lon) : "", elevationFt(doc, p), b, d, notes]);
     };
     for (const t of tees) add(`${TEE_LEVELS[t.level].label} tee (pad middle)`, t, `${t.padWidth} x ${t.padLength} ft ${TEE_SURFACES[t.surface].label.toLowerCase()}`);
-    for (const b of holeBaskets(doc, hole.id)) add(`Basket ${b.position}`, b, [b.model, b.raised ? `raised ${b.raised} ft` : ""].filter(Boolean).join(", "));
+    for (const b of holeBaskets(doc, hole.id)) add(`Basket ${b.position}`, b, [b.model, b.raised ? `raised ${b.raised} ft${b.mount && b.mount !== "pole" ? ` on a ${b.mount === "pyramid" ? `${MOUNT_MATERIALS[b.mountMaterial ?? "timber"].label.toLowerCase()} ` : ""}${BASKET_MOUNTS[b.mount].label.toLowerCase()}` : ""}` : ""].filter(Boolean).join(", "));
     hole.doglegs.forEach((p, i) => add(`Throw line turn ${i + 1}`, p, "flag only"));
     for (const t of tees) t.doglegs?.forEach((p, i) => add(`${TEE_LEVELS[t.level].label} tee's line turn ${i + 1}`, p, "flag only"));
     for (const i of doc.items) if ((i.type === "mando" || i.type === "dropzone") && i.holeId === hole.id) add(i.type === "mando" ? `Mando (pass ${i.side})` : "Drop zone", i);

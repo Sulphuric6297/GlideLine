@@ -2,7 +2,8 @@
 // forest-green panel with the hole's number on a cream tab, the painted hole in a cream frame, each
 // tee's length on a chip, then the climb, the rules and the way on. Tall signs stack it; wide ones
 // set the hole on the left and the rest beside it, with the spot under the chips as picked.
-import { fitAttr } from "./fitText";
+import { fitAttr, midAttr } from "./fitText";
+import { inkThatReads } from "./symbols";
 import { FT_PER_M } from "../constants";
 import type { BasketItem, CourseDoc } from "../types";
 import { holeTees, lengthsFrom, taglineOf } from "./course";
@@ -78,7 +79,7 @@ export const renderTrailhead = (doc: CourseDoc, holeId: string, size: SignSize, 
   if (show("number")) {
     at = parts.length;
     parts.push(`<rect x="${n(col.x)}" y="${n(col.y)}" width="${n(T)}" height="${n(T)}" rx="${n(22 * u)}" fill="${cream}" data-fill="1"/>`);
-    parts.push(`<text${fitAttr(T * 0.86)} x="${n(col.x + T / 2)}" y="${n(col.y + T / 2 + T * 0.03)}" text-anchor="middle" dominant-baseline="central" font-family="${card.head}" font-weight="700" font-size="${n(T * (st.label.length > 2 ? 0.5 : 0.72))}" fill="${green}">${esc(st.label)}</text>`);
+    parts.push(`<text${fitAttr(T * 0.86)}${midAttr(col.x + T / 2, col.y + T / 2)} x="${n(col.x + T / 2)}" y="${n(col.y + T / 2 + T * 0.03)}" text-anchor="middle" dominant-baseline="central" font-family="${card.head}" font-weight="700" font-size="${n(T * (st.label.length > 2 ? 0.5 : 0.72))}" fill="${inkThatReads(green, sign.place("number")?.fill)}">${esc(st.label)}</text>`);
     P.group(parts, at, "number");
   }
   const nx = col.x + (show("number") ? T + 20 * u : 0), nw = col.x + col.w - nx;

@@ -11,6 +11,11 @@ export const fitAttr = (w: number) => ` data-fit="${Math.round(w * 10) / 10}"`;
  * what's over it). */
 export const capAttr = (h: number) => ` data-cap="${Math.round(h * 10) / 10}"`;
 
+/** ` data-mid="x,y"`: the text's letters, as they really draw in the font it's set in, centred on
+ * that point (a number in its disc: each font sets its digits higher or lower in the line, and a
+ * little to one side). Only on a text that has `fitAttr` too. */
+export const midAttr = (x: number, y: number) => ` data-mid="${Math.round(x * 100) / 100},${Math.round(y * 100) / 100}"`;
+
 let pen: CanvasRenderingContext2D | null = null;
 /** How far `el`'s letters rise above its baseline at font size `fs` (null: it can't be measured). */
 const inkAbove = (el: SVGTextElement, fs: number) => {
@@ -20,6 +25,24 @@ const inkAbove = (el: SVGTextElement, fs: number) => {
   pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
   const m = pen.measureText(el.textContent ?? "");
   return m.actualBoundingBoxAscent || null;
+};
+
+/** `el`'s letters at font size `fs` centred on its `data-mid` point (left as drawn where they
+ * can't be measured). */
+const centre = (el: SVGTextElement, fs: number) => {
+  const [cx, cy] = (el.getAttribute("data-mid") ?? "").split(",").map(Number);
+  pen ??= document.createElement("canvas").getContext("2d");
+  if (!pen || !Number.isFinite(cx) || !Number.isFinite(cy)) return;
+  const cs = getComputedStyle(el);
+  pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+  const m = pen.measureText(el.textContent ?? "");
+  const up = m.actualBoundingBoxAscent, down = m.actualBoundingBoxDescent, left = m.actualBoundingBoxLeft, right = m.actualBoundingBoxRight;
+  if (!(up + down > 0) || !(left + right > 0)) return;
+  const r = (v: number) => String(Math.round(v * 100) / 100);
+  el.setAttribute("text-anchor", "middle");
+  el.setAttribute("dominant-baseline", "alphabetic");
+  el.setAttribute("x", r(cx + m.width / 2 - (right - left) / 2));
+  el.setAttribute("y", r(cy + (up - down) / 2));
 };
 
 /** Every marked text under `root` brought back inside its width (its own size first, smaller only
@@ -42,6 +65,7 @@ export const fitTexts = (root: ParentNode) => {
       if (up && up > cap) fs = Math.round(fs * (cap / up) * 100) / 100;
     }
     if (fs !== Number(own)) el.setAttribute("font-size", String(fs));
+    if (el.hasAttribute("data-mid")) centre(el, fs);
   }
 };
 

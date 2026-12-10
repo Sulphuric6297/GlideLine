@@ -594,6 +594,24 @@ export const withTeeLayouts = (doc: CourseDoc): { layouts?: Layout[]; style?: Ma
   if (all === doc.layouts) return {};
   return { layouts: all, ...(doc.style.mapLayout ? {} : { style: { ...doc.style, mapLayout: activeLayout(doc).id } }) };
 };
+/** A hole's own sign or page settings without the ones just set for every hole (`keys`; of a
+ * sign's shown parts, only `parts`): the hole follows the course's again, so every hole is as the
+ * panel says. The same object where it has none of them; undefined once nothing of its own is left. */
+export const followAll = <T extends object>(own: T | undefined, keys: string[], parts: string[] = []): T | undefined => {
+  if (!own) return own;
+  const o = own as Record<string, unknown>, show = o.show as Record<string, unknown> | undefined;
+  const drop = keys.filter(k => k !== "show" && k in o), dropParts = show ? parts.filter(p => p in show) : [];
+  if (!drop.length && !dropParts.length) return own;
+  const out: Record<string, unknown> = { ...o };
+  for (const k of drop) delete out[k];
+  if (show && dropParts.length) {
+    const s = { ...show };
+    for (const p of dropParts) delete s[p];
+    if (Object.keys(s).length) out.show = s;
+    else delete out.show;
+  }
+  return Object.keys(out).length ? (out as T) : undefined;
+};
 /** The settings that say how throw lines are drawn. */
 export const LINE_KEYS = ["lineLook", "lineStyles", "linesMeet", "lineWeight", "arrowLook", "arrowSize", "lineEnd", "lineBends"] as const;
 /** A style's line settings, all of them. */

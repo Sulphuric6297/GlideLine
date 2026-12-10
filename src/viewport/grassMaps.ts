@@ -2,10 +2,11 @@
 // color, painted from the course. Mown fairways and greens, longer grass between the holes, tall
 // grass in the rough, a thin forest floor in the woods, mown grass on sports fields, and none on
 // water, sand, paving, paths, roads, creeks, tee pads, painted dirt, courts, pools or infields.
+// Round a stump a basket stands on it is left long, where no mower reaches.
 import { heightAt } from "../lib/terrainGrid";
 import { corridor, rectCorners, smoothPath, subPath } from "../lib/geom";
 import { GROUND_MATERIALS, PAINT_CELL_FT } from "../lib/groundPaint";
-import { LINE_KINDS, STEEP_NEVER } from "../constants";
+import { LINE_KINDS, STEEP_NEVER, mountOf, mountWidthOf } from "../constants";
 import { drawnAreas, fairwayOutline, linePath, teeAim, teeLines, stairsOnPaths, widthAlong, widthVaries } from "../lib/course";
 import { landscapeOf } from "../lib/landscapes";
 import { structurePath, structureWidth } from "../lib/structures";
@@ -20,6 +21,9 @@ const blend = (a: string, b: string, k: number) => {
   const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
   return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
 };
+
+/** How long the grass is left round a stump, ft. */
+const STUMP_GRASS = 1.2;
 
 const field = (h: number, density: number) => `rgb(${Math.round((h / GRASS.max) * 255)},${Math.round(density * 255)},0)`;
 
@@ -82,6 +86,26 @@ export const grassMaps = (doc: ViewDoc): GrassMaps | null => {
     for (const line of teeLines(doc.course, hole, s.line, s.teeId)) poly(fairwayOutline(hole, smoothPath(line, 10), 0, 12), field(GRASS.fairway, 1), fairTint);
   }
   for (const a of areas) if (a.kind === "fairway" || a.kind === "green") poly(a.points, field(GRASS.fairway, 1), fairTint);
+  // Round a stump a basket stands on: the grass left long and thick, where no mower reaches (at
+  // least that long and thick: longer grass stays as it is), and darker, in the stump's shade.
+  // Before what follows, so none of it grows on a path or in water beside the stump
+  const stumps = doc.course.items.flatMap(b => (b.type === "basket" && mountOf(b) === "stump" ? [{ x: b.x, y: b.y, r: mountWidthOf(b) / 2 }] : []));
+  for (const s of stumps) {
+    f.g.globalCompositeOperation = "lighten";
+    f.g.beginPath();
+    f.g.arc(s.x, s.y, s.r * 1.1 + 0.4, 0, Math.PI * 2);
+    f.g.strokeStyle = field(STUMP_GRASS, Math.min(1, land.density * 1.7));
+    f.g.lineWidth = 1.8;
+    f.g.stroke();
+    f.g.globalCompositeOperation = "source-over";
+    t.g.globalAlpha = 0.5;
+    t.g.beginPath();
+    t.g.arc(s.x, s.y, s.r * 1.05 + 0.3, 0, Math.PI * 2);
+    t.g.strokeStyle = blend(doc.groundColor, "#1c2612", 0.6);
+    t.g.lineWidth = 1.5;
+    t.g.stroke();
+    t.g.globalAlpha = 1;
+  }
   // Nothing grows on water, sand, paving or in buildings
   for (const a of areas) if (a.kind === "water" || a.kind === "sand" || a.kind === "parking" || a.kind === "building") poly(a.points, field(0, 0), null);
   // Fields: mown where they're grass (an outfield, a soccer pitch), none on dirt, courts, water or mulch
@@ -144,6 +168,13 @@ export const grassMaps = (doc: ViewDoc): GrassMaps | null => {
     const [i, j] = key.split(",").map(Number);
     f.g.fillStyle = m.id === "grass" ? field(land.lawn, 1) : field(0, 0);
     f.g.fillRect(i * cell, j * cell, cell, cell);
+  }
+  // None under a stump
+  for (const s of stumps) {
+    f.g.beginPath();
+    f.g.arc(s.x, s.y, s.r * 0.8, 0, Math.PI * 2);
+    f.g.fillStyle = field(0, 0);
+    f.g.fill();
   }
   // Nothing grows on steep ground's bare rock
   const bare = steepBare(doc, st.steepRock ?? STEEP_NEVER);

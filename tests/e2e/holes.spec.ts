@@ -1,5 +1,5 @@
 import { test as plainHoles, expect as plainHolesExpect } from "@playwright/test";
-import { test, expect, addHole, blankCourse, clickPlan, course, drag, editorState, handleCenter, screenOf, settled } from "./fixtures";
+import { test, expect, addHole, blankCourse, clickPlan, course, drag, editorState, handleCenter, planAt, screenOf, settled } from "./fixtures";
 import { createTee, newHole, teeLines, walkEnds, WALK_OUT_FT } from "../../src/lib/course";
 import { createTeePad, fitTeePad } from "../../src/three/courseModels";
 import * as THREE from "three";
@@ -649,4 +649,150 @@ test("a tip on a button at a panel's edge stays inside the panel (and the window
   expect(t.x + t.width).toBeLessThanOrEqual(p.x + p.width + 0.5);
   expect(t.y).toBeGreaterThanOrEqual(p.y);
   expect(t.y + t.height).toBeLessThanOrEqual(p.y + p.height + 0.5);
+});
+
+test("a basket's Mount: what a raised basket stands on, with its height, a pyramid's tiers and material, and its own band color", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
+  await page.keyboard.press("Escape");
+  const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
+  const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+  await page.evaluate(b => (window as any).__dgActions.select(b), id);
+  const insp = page.getByTestId("inspector");
+  // In the ground to begin with: no height to set
+  await expect(insp.getByTestId("basket-mount-ground")).toHaveAttribute("aria-checked", "true");
+  await expect(insp.getByRole("radiogroup", { name: "Tiers" })).toHaveCount(0);
+  // A pyramid: 3 ft up, three tiers of timber; then five of stone
+  await insp.getByTestId("basket-mount-pyramid").click();
+  expect(await basket()).toMatchObject({ mount: "pyramid", raised: 3 });
+  await insp.getByRole("radiogroup", { name: "Tiers" }).getByRole("radio", { name: "5" }).click();
+  await insp.getByRole("radiogroup", { name: "Material" }).getByRole("radio", { name: "Stone" }).click();
+  expect(await basket()).toMatchObject({ mountTiers: 5, mountMaterial: "stone" });
+  // A stone pyramid's steps: capstones to begin with, or grass, gravel or wood chips
+  const fill = insp.getByTestId("mount-fill"), material = insp.getByTestId("mount-material");
+  await expect(fill.getByRole("radio", { name: "Capstone" })).toHaveAttribute("aria-checked", "true");
+  await fill.getByRole("radio", { name: "Grass" }).click();
+  expect((await basket()).mountFill).toBe("grass");
+  // A grass pyramid is all grass: nothing to fill, and what was picked for stone isn't kept
+  await material.getByRole("radio", { name: "Grass" }).click();
+  expect(await basket()).toMatchObject({ mountMaterial: "grass" });
+  expect((await basket()).mountFill).toBeUndefined();
+  await expect(fill).toHaveCount(0);
+  // A wood one's: gravel to begin with, or grass or wood chips
+  await material.getByRole("radio", { name: "Wood", exact: true }).click();
+  await expect(fill.getByRole("radio", { name: "Gravel" })).toHaveAttribute("aria-checked", "true");
+  await expect(fill.getByRole("radio")).toHaveCount(3);
+  await fill.getByRole("radio", { name: "Wood chips" }).click();
+  expect(await basket()).toMatchObject({ mountFill: "woodchips" });
+  expect((await basket()).mountMaterial).toBeUndefined();
+  // (drawn in 3D under the basket)
+  expect(await page.evaluate(b => { let n = 0; (window as any).__dgView.objects.get(b)?.obj.traverse((o: any) => { if (o.name === "mount") n++; }); return n; }, id)).toBe(1);
+  // Another mount keeps the height; its own band color
+  await insp.getByTestId("basket-mount-mound").click();
+  expect(await basket()).toMatchObject({ mount: "mound", raised: 3 });
+  await insp.getByTestId("basket-band").getByRole("radio", { name: "Red" }).click();
+  expect((await basket()).band).toBeTruthy();
+  // Back in the ground: nothing of the mount kept; one undo brings it back
+  await insp.getByTestId("basket-mount-ground").click();
+  const b = await basket();
+  expect([b.mount, b.raised, b.mountTiers, b.mountMaterial, b.mountFill, b.mountWidth]).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+  await page.keyboard.press("Control+z");
+  expect(await basket()).toMatchObject({ mount: "mound", raised: 3 });
+});
+
+test("each mount's own settings: a platform's width and length, a boulder's stone and shape, a stump's width, and Turn", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
+  await page.keyboard.press("Escape");
+  const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
+  const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+  await page.evaluate(b => (window as any).__dgActions.select(b), id);
+  const insp = page.getByTestId("inspector");
+  // In the ground: nothing to turn
+  await expect(insp.getByTestId("turn-shape")).toHaveCount(0);
+  // A platform: as wide and as long as asked, and it turns
+  await insp.getByTestId("basket-mount-platform").click();
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("10");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).press("Enter");
+  await insp.getByRole("spinbutton", { name: "Length", exact: true }).fill("14");
+  await insp.getByRole("spinbutton", { name: "Length", exact: true }).press("Enter");
+  expect(await basket()).toMatchObject({ mount: "platform", mountWidth: 10, mountLength: 14 });
+  await insp.getByRole("button", { name: "Turn right 90°" }).click();
+  expect((await basket()).rotation).toBe(90);
+  // A boulder: its stone, another shape of the same size, and it turns
+  await insp.getByTestId("basket-mount-boulder").click();
+  await expect(insp.getByRole("spinbutton", { name: "Length", exact: true })).toHaveCount(0);
+  await insp.getByTestId("mount-stone").getByRole("radio", { name: "Sandstone" }).click();
+  expect((await basket()).mountStone).toBe("sandstone");
+  await insp.getByTestId("mount-new-shape").click();
+  const seed = (await basket()).mountSeed;
+  expect(seed).toBeGreaterThan(0);
+  await expect(insp.getByTestId("turn-shape")).toBeVisible();
+  // A stump: its width only; a round stump has nothing to turn
+  await insp.getByTestId("basket-mount-stump").click();
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).fill("6");
+  await insp.getByRole("spinbutton", { name: "Width", exact: true }).press("Enter");
+  expect(await basket()).toMatchObject({ mount: "stump", mountWidth: 6 });
+  await expect(insp.getByTestId("turn-shape")).toHaveCount(0);
+  await expect(insp.getByTestId("mount-stone")).toHaveCount(0);
+  // Back in the ground: none of it kept
+  await insp.getByTestId("basket-mount-ground").click();
+  const b = await basket();
+  expect([b.mount, b.mountWidth, b.mountLength, b.mountStone, b.mountSeed]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("a click on what a basket stands on picks the basket: its mound, well out from the pole", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 400, y: 600 }, { x: 800, y: 600 });
+  await page.keyboard.press("Escape");
+  const id = await page.evaluate(h => (window as any).__dgCourse().items.find((i: any) => i.type === "basket" && i.holeId === h).id, hole.id);
+  // (well to the side of the pole, off the throw line: past where a basket's own mark is picked)
+  await page.evaluate(b => (window as any).__dgView.zoomTo(b), id);
+  await page.waitForTimeout(900);
+  const pole = await screenOf(page, 800, 600);
+  const at = { x: pole.x, y: pole.y + 34 };
+  const feet = Math.abs((await planAt(page, at.x, at.y)).y - 600);
+  expect(feet).toBeLessThan(26);
+  await page.mouse.click(at.x, at.y);
+  expect((await editorState(page)).selectedId).not.toBe(id);
+  await page.keyboard.press("Escape");
+  await page.evaluate(([b, w]) => (window as any).__dgStore.getState().change((d: any) => ({ items: d.items.map((i: any) => (i.id === b ? { ...i, mount: "mound", raised: 4, mountWidth: w } : i)) }), false), [id, Math.min(60, feet * 2 + 8)] as const);
+  await settled(page);
+  await page.mouse.click(at.x, at.y);
+  expect((await editorState(page)).selectedId).toBe(id);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  test("a basket's Mount on a phone: all eight as pictures in the bar's menu, then its height", async ({ page }) => {
+    await blankCourse(page);
+    await page.evaluate(() => (window as any).__dgActions.addHole({ x: 400, y: 600 }, { x: 800, y: 600 }, "blue"));
+    const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
+    await page.evaluate(b => { (window as any).__dgEditor().set({ tool: "select" }); (window as any).__dgActions.select(b); }, id);
+    const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+    await page.getByRole("button", { name: /Mount/ }).first().tap();
+    const picker = page.getByTestId("basket-mount");
+    await expect(picker.getByRole("radio")).toHaveCount(8);
+    // (none past the menu's edge: the last is in view without scrolling)
+    await expect(picker.getByTestId("basket-mount-hanging")).toBeInViewport({ ratio: 1 });
+    await picker.getByTestId("basket-mount-platform").tap();
+    expect(await basket()).toMatchObject({ mount: "platform", raised: 4 });
+    await expect(page.getByRole("button", { name: /Height/ }).first()).toBeVisible();
+  });
+
+  test("a pyramid's Material and Surface on a phone: picked from the bar", async ({ page }) => {
+    await blankCourse(page);
+    await page.evaluate(() => (window as any).__dgActions.addHole({ x: 400, y: 600 }, { x: 800, y: 600 }, "blue"));
+    const id = await page.evaluate(() => (window as any).__dgCourse().items.find((i: any) => i.type === "basket").id);
+    await page.evaluate(b => { (window as any).__dgEditor().set({ tool: "select" }); (window as any).__dgActions.updateItem(b, { mount: "pyramid", raised: 3 }); (window as any).__dgActions.select(b); }, id);
+    const basket = () => page.evaluate(b => (window as any).__dgCourse().items.find((i: any) => i.id === b), id);
+    // (past the bar's first few: the row slides to them)
+    await page.getByTestId("strip-material").tap();
+    await page.getByTestId("mount-material").getByRole("radio", { name: "Stone" }).tap();
+    expect((await basket()).mountMaterial).toBe("stone");
+    // (the next setting's menu takes the open one's place)
+    await page.getByTestId("strip-mountFill").tap();
+    await page.getByTestId("mount-fill").getByRole("radio", { name: "Grass" }).tap();
+    expect((await basket()).mountFill).toBe("grass");
+  });
 });

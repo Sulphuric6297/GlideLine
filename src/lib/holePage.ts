@@ -3,14 +3,16 @@
 // length from each tee color, the elevation change and how long it plays, the hole notes and a
 // small elevation profile. Pages for print (Letter, A4, a 4 × 6 in card) and a square picture for
 // sharing; pure SVG, like the course map.
-import { fitAttr, capAttr } from "./fitText";
+import { withOwnStyle } from "./ownStyle";
+import { fitAttr, capAttr, midAttr } from "./fitText";
+import { inkThatReads } from "./symbols";
 import { FT_PER_M } from "../constants";
 import type { CourseDoc, PinPosition, TeeLevel, Units } from "../types";
 import { activeLayout, otherTeesAs, lengthsFrom, withLines, holeBaskets, holeTees, taglineOf, throwLine } from "./course";
 import { dist, rotatePoint } from "./geom";
 import { holeStats } from "./holeStats";
 import { markingsInView, northArrow, palette, scaleBar, wrapSvg, teeLevelOf } from "./mapSvg";
-import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, holeFacts, holeMap, holeOfText, obKey, type SignArt } from "./teeSign";
+import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, holeFacts, holeMap, holeOfText, obKey, type PrintMap, type SignArt } from "./teeSign";
 import { fmtDist, fmtElev } from "./units";
 import { extrasSvg, followName, piecer } from "./pieces";
 
@@ -61,6 +63,17 @@ const wrap = (text: string, max: number) => {
  * its number; every other piece left out to start with, a click away in Layers). */
 export const HOLE_PAGE_LOOKS = [{ id: "standard", label: "Everything" }, { id: "justhole", label: "Just the hole" }] as const;
 const JUST_THE_HOLE = new Set(["map", "number"]);
+
+/** What a hole's page shows on its map, its own over every page's: the other holes faded (as
+ * pages always had them) unless set, the throw lines shown, the distances and putting circle as
+ * on the course map. */
+export const pageMapOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string): PrintMap => {
+  const g = doc.style.holePage ?? {}, h = doc.holes.find(x => x.id === holeId)?.page ?? {};
+  const show = (p: "throwLine" | "distances" | "circle") => h.show?.[p] ?? g.show?.[p];
+  return { others: h.others ?? g.others ?? "faded", fade: h.fade ?? g.fade ?? 0.35, throwLines: show("throwLine") ?? true, circle: show("circle") ?? doc.style.circle, distances: show("distances") ?? doc.style.distances,
+    basketMark: h.basketMark ?? g.basketMark ?? doc.style.basketMark ?? "basket", basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1,
+    style: g.style || h.style ? { ...g.style, ...h.style } : undefined };
+};
 
 /** A hole's page settings: its look, and each piece's place (the hole's own over the course's;
  * just the hole leaves out what it doesn't show until it's asked for). */
@@ -115,7 +128,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
   const footH = square ? 92 * u : 146 * u;
   const box = justHole ? { x: 0, y: 0, w: W, h: H } : { x: 0, y: headH + teeH, w: W, h: H - headH - teeH - footH };
   const uid = `hp${holeId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
-  const map = holeMap(doc, holeId, { w: box.w, h: box.h }, art, 1.1 * u, uid);
+  const map = holeMap(doc, holeId, { w: box.w, h: box.h }, art, 1.1 * u, uid, pageMapOf(doc, holeId));
   const st = map.st;
   const mainTee = tees.find(t => t.id === st.teeId) ?? tees[0];
   const lvl = teeLevelOf(doc.style, mainTee?.level ?? st.level);
@@ -134,7 +147,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
   parts.push(P.wrap("band", `<rect width="${n(W)}" height="${n(headH)}" fill="${DARK}" data-fill="1"/><rect y="${n(headH - 4 * u)}" width="${n(W)}" height="${n(4 * u)}" fill="${lvl.color}"/>`));
   const r = headH * 0.34;
   const cx = m + r, cy = headH * 0.48;
-  if (!justHole) parts.push(P.wrap("number", `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(3.5 * u)}"/><text${fitAttr(r * 1.7)} x="${n(cx)}" y="${n(cy + r * 0.04)}" text-anchor="middle" dominant-baseline="central" font-family="${HEAD}" font-weight="700" font-size="${n(r * 1.2)}" fill="${lvl.ink}">${st.label}</text>`));
+  if (!justHole) parts.push(P.wrap("number", `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="${lvl.color}" data-fill="1" stroke="#ffffff" stroke-width="${n(3.5 * u)}"/><text${fitAttr(r * 1.7)}${midAttr(cx, cy)} x="${n(cx)}" y="${n(cy + r * 0.04)}" text-anchor="middle" dominant-baseline="central" font-family="${HEAD}" font-weight="700" font-size="${n(r * 1.2)}" fill="${inkThatReads(lvl.ink, setup.place("number")?.fill)}">${st.label}</text>`));
   const tx = cx + r + 16 * u;
   const right = W - m;
   const parSize = 34 * u;
@@ -197,7 +210,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
     const y = H - footH;
     parts.push(P.wrap("footer", `<rect y="${n(y)}" width="${n(W)}" height="${n(footH)}" fill="${DARK}" data-fill="1"/>`));
     const pw = W * 0.28;
-    parts.push(P.wrap("elevation", profile(doc, line, { x: m, y: y + 16 * u, w: pw, h: footH - 32 * u }, { fill: sty.fairway, stroke: "#ffffff", tee: lvl.color, basket: sty.basket, width: 1.8 * u })));
+    parts.push(P.wrap("elevation", profile(doc, line, { x: m, y: y + 16 * u, w: pw, h: footH - 32 * u }, { fill: withOwnStyle(sty, pageMapOf(doc, holeId).style).fairway, stroke: "#ffffff", tee: lvl.color, basket: sty.basket, width: 1.8 * u })));
     const nx = m + pw + 18 * u;
     at = parts.length;
     chips(nx, y + 20 * u);
@@ -215,7 +228,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
     at = parts.length;
     const elev = [elevHead, done ? fmtElev(st.elevationChange, units).toUpperCase() : ""].filter(Boolean).join(" ");
     if (elev) parts.push(`<text${fitAttr(pw)} x="${n(m)}" y="${n(y + 22 * u)}" font-family="${HEAD}" font-weight="700" font-size="${n(12 * u)}" letter-spacing="${n(0.8 * u)}" fill="${INK}">${esc(elev)}</text>`);
-    parts.push(profile(doc, line, { x: m, y: y + 32 * u, w: pw, h: 60 * u }, { fill: sty.fairway, stroke: DARK, tee: lvl.color, basket: sty.basket, width: 1.8 * u }));
+    parts.push(profile(doc, line, { x: m, y: y + 32 * u, w: pw, h: 60 * u }, { fill: withOwnStyle(sty, pageMapOf(doc, holeId).style).fairway, stroke: DARK, tee: lvl.color, basket: sty.basket, width: 1.8 * u }));
     const teeWord = P.word("elevation", "tee", "Tee").trim(), basketWord = P.word("elevation", "basket", "Basket").trim();
     if (done && teeWord) parts.push(`<text x="${n(m)}" y="${n(y + 106 * u)}" font-family="${BODY}" font-size="${n(8 * u)}" fill="${SOFT}">${esc(teeWord)}</text>`);
     if (done && basketWord) parts.push(`<text x="${n(m + pw)}" y="${n(y + 106 * u)}" text-anchor="end" font-family="${BODY}" font-size="${n(8 * u)}" fill="${SOFT}">${esc(basketWord)}</text>`);

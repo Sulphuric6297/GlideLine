@@ -324,6 +324,25 @@ plain("every tee color has its layout to pick; a course with one layout prints a
   plainExpect(layoutsOf(one)).toBe(one.layouts);
 });
 
+plain("a hole page's number reads on a disc colored by hand, and is marked to be centered as it draws", () => {
+  const doc = createEmptyCourse();
+  const h = newHole();
+  doc.holes.push(h);
+  doc.items.push(createTee(h.id, { x: 200, y: 500 }, "blue"), createTee(h.id, { x: 260, y: 500 }, "white"), createBasket(h.id, { x: 500, y: 500 }));
+  const number = (d: typeof doc) => /<g data-el="number"[^>]*>.*?<text[^>]*>/.exec(renderHolePage(d, h.id, "card", { contours: null, hillshade: null })!.svg)![0];
+  const white = { ...doc, activeLayout: "layout-tee-white" };
+  // (the white tee's own dark number on its white disc; marked with the disc's middle)
+  plainExpect(number(white)).toContain('fill="#1c1917"');
+  plainExpect(number(white)).toContain("data-mid=");
+  // (the disc made dark green by hand: white, where the tee's dark ink wouldn't show; blue's stays white)
+  const dark = { ...white, style: { ...doc.style, holePage: { layout: { number: { fill: "#13311d" } } } } };
+  plainExpect(number(dark)).toContain('fill="#ffffff"');
+  plainExpect(number({ ...dark, activeLayout: "layout-main" })).toContain('fill="#ffffff"');
+  // (a pale disc under the blue tee's white number: dark)
+  const pale = { ...doc, style: { ...doc.style, holePage: { layout: { number: { fill: "#fde68a" } } } } };
+  plainExpect(number(pale)).not.toContain('fill="#ffffff"');
+});
+
 plain("tees named by their layouts on the signs and hole pages; by color until that's picked", () => {
   const doc = createEmptyCourse();
   const h = newHole();
@@ -338,4 +357,44 @@ plain("tees named by their layouts on the signs and hole pages; by color until t
   for (const svg of all()) { plainExpect(svg).toMatch(/>LONG<|LONG [0-9]/); plainExpect(svg).toMatch(/>JR\.<|JR\. [0-9]/); plainExpect(svg).not.toMatch(/>GOLD<|GOLD [0-9]/); }
   // (the sign is the layout's: its name under the map)
   plainExpect(all()[0]).toContain("JR. LAYOUT");
+});
+
+plain("a raised basket's mount is drawn under its mark on the hole page; one in the ground, or raised with no mount said, as before", () => {
+  const doc = createEmptyCourse();
+  const h = newHole();
+  doc.holes.push(h);
+  const basket = createBasket(h.id, { x: 500, y: 500 });
+  doc.items.push(createTee(h.id, { x: 200, y: 500 }, "blue"), basket);
+  const art = { contours: null, hillshade: null };
+  const page = (over: object) => renderHolePage({ ...doc, items: doc.items.map(i => (i.id === basket.id ? { ...i, ...over } : i)) }, h.id, "letter", art)!.svg;
+  const plainPage = page({});
+  plainExpect(plainPage).not.toContain("data-mount");
+  // (a file from before mounts: raised, none said: a longer pole, nothing under its mark)
+  plainExpect(page({ raised: 4 })).not.toContain("data-mount");
+  plainExpect(page({ raised: 3, mount: "pole" })).not.toContain("data-mount");
+  for (const mount of ["mound", "pyramid", "stump", "boulder", "platform", "hanging"]) plainExpect(page({ raised: 3, mount })).toContain(`data-mount="${mount}"`);
+  // (a pyramid: a square for each tier)
+  const tiers = (n: number) => page({ raised: 3, mount: "pyramid", mountTiers: n }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1].split("<polygon").length - 1;
+  plainExpect([tiers(2), tiers(5)]).toEqual([2, 5]);
+  // (what it's made of and what's on its steps: wood round gravel, stone round grass, all grass)
+  const drawn = (over: object) => page({ raised: 3, mount: "pyramid", ...over }).match(/<g data-mount="pyramid">(.*?)<\/g>/)![1];
+  plainExpect(drawn({})).toContain('stroke="#5e452d"');
+  plainExpect(drawn({})).toContain('fill="#a39a86"');
+  plainExpect(drawn({ mountMaterial: "grass" })).toContain('stroke="#4d6b34"');
+  plainExpect(drawn({ mountFill: "woodchips" })).toContain('fill="#7a5236"');
+  plainExpect(drawn({ mountMaterial: "stone" })).not.toContain("fill-opacity");
+  plainExpect(drawn({ mountMaterial: "stone", mountFill: "grass" })).toContain('stroke="#7d7a72"');
+  plainExpect(drawn({ mountMaterial: "stone", mountFill: "grass" })).toContain("fill-opacity");
+  plainExpect(drawn({ mountMaterial: "grass" })).toContain("fill-opacity");
+  // (a fill that isn't one of its material's is its material's usual: a grass or concrete one has none)
+  plainExpect(drawn({ mountMaterial: "concrete", mountFill: "grass" })).toBe(drawn({ mountMaterial: "concrete" }));
+  // (turned, a pyramid's corners move; a platform is as long as it's set)
+  plainExpect(drawn({ rotation: 45 })).not.toBe(drawn({}));
+  const deck = (over: object) => page({ raised: 4, mount: "platform", ...over }).match(/<g data-mount="platform">(.*?)<\/g>/)![1];
+  plainExpect(deck({ mountWidth: 8, mountLength: 14 })).not.toBe(deck({ mountWidth: 8 }));
+  // (a round stump and a mound don't turn)
+  const stump = (over: object) => page({ raised: 2, mount: "stump", ...over }).match(/<g data-mount="stump">(.*?)<\/g>/)![1];
+  plainExpect(stump({ rotation: 45 })).toBe(stump({}));
+  // (a mount with no height is no mount)
+  plainExpect(page({ mount: "pyramid" })).not.toContain("data-mount");
 });

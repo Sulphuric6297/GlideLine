@@ -1,4 +1,4 @@
-import type { AmenityKind, AreaKind, FieldKind, LineKind, PathSurface, PinPosition, RockKind, RockLook, RockStone, RoofKind, StructureKind, TeeLevel, TeeSurface } from "./types";
+import type { AmenityKind, AreaKind, BasketMount, FieldKind, MountFill, MountMaterial, LineKind, PathSurface, PinPosition, RockKind, RockLook, RockStone, RoofKind, StructureKind, TeeLevel, TeeSurface } from "./types";
 
 export const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
@@ -32,6 +32,72 @@ export const TEE_LEVELS: Record<TeeLevel, { label: string; skill: string; rating
   purple: { label: "Purple", skill: "Beginners / juniors", rating: "under 750", color: "#7c3aed", ink: "#ffffff" }
 };
 export const TEE_ORDER: TeeLevel[] = ["gold", "blue", "white", "red", "green", "purple"];
+
+/** What a raised basket stands on: its name, the height it starts at (ft), and, where it has a
+ * footprint to set, its usual width on the ground for a height (ft). */
+export const BASKET_MOUNTS: Record<BasketMount, { label: string; height: number; width?: (h: number) => number }> = {
+  pole: { label: "Tall pole", height: 3 },
+  mound: { label: "Mound", height: 3, width: h => Math.max(8, h * 4.5) },
+  pyramid: { label: "Pyramid", height: 3, width: h => Math.max(6, h * 3) },
+  stump: { label: "Stump", height: 2.5, width: () => 3.4 },
+  boulder: { label: "Boulder", height: 3, width: h => Math.max(5, h * 2.2) },
+  platform: { label: "Platform", height: 4, width: () => 8 },
+  hanging: { label: "Hanging", height: 3, width: () => 7 }
+};
+export const MOUNT_ORDER: BasketMount[] = ["pole", "mound", "pyramid", "stump", "boulder", "platform", "hanging"];
+export const MOUNT_MATERIALS: Record<MountMaterial, { label: string; color: string }> = {
+  timber: { label: "Wood", color: "#8a6a48" },
+  stone: { label: "Stone", color: "#8f8b82" },
+  concrete: { label: "Concrete", color: "#d6d3ca" },
+  grass: { label: "Grass", color: "#7fa25a" },
+};
+export const MOUNT_FILLS: Record<MountFill, { label: string; color: string }> = {
+  slab: { label: "Capstone", color: "#b9b5ab" },
+  gravel: { label: "Gravel", color: "#9a8d70" },
+  grass: { label: "Grass", color: "#7fa25a" },
+  woodchips: { label: "Wood chips", color: "#7a5236" },
+};
+type Mounted = { raised?: number; mount?: BasketMount; mountWidth?: number; mountLength?: number; mountTiers?: number; mountMaterial?: MountMaterial; mountFill?: MountFill };
+/** How high a mound stands `r` ft from its middle (`R` its radius, `h` its height): a flat top for
+ * the basket, then an easy bell down to the ground. The 3D mound and the grass on it share this. */
+export const moundRise = (r: number, R: number, h: number) => {
+  const top = Math.min(1.3, R * 0.3);
+  return r <= top ? h : r >= R ? 0 : h * (0.5 - 0.5 * Math.cos((Math.PI * (R - r)) / (R - top)));
+};
+/** What a basket stands on: its mount; raised with none said, a longer pole; else nothing (in the ground). */
+export const mountOf = (b: Mounted): BasketMount | null => (b.raised ? b.mount ?? "pole" : null);
+/** A mount's width on the ground (ft): as set, else its usual for the height (a stump's across it, a hanging frame's between its posts); none for a pole. */
+export const mountWidthOf = (b: Mounted): number => {
+  const m = mountOf(b), usual = m ? BASKET_MOUNTS[m].width : undefined;
+  return usual ? b.mountWidth ?? usual(b.raised ?? 0) : 0;
+};
+/** A platform's other side (ft): as set, else square. */
+export const mountLengthOf = (b: Mounted): number => b.mountLength ?? mountWidthOf(b);
+/** The least a mount's width can be set to, and what its width is called. */
+export const mountWidthMin = (m: BasketMount) => (m === "stump" ? 1.5 : m === "hanging" ? 5 : 3);
+export const mountWidthLabel = (m: BasketMount) => (m === "mound" || m === "pyramid" ? "Base width" : "Width");
+/** The mounts with a side to face: they turn (a mound, a stump and a pole are the same all round). */
+export const mountTurns = (b: Mounted) => { const m = mountOf(b); return m === "pyramid" || m === "boulder" || m === "platform" || m === "hanging"; };
+export const mountTiersOf = (b: Mounted) => Math.max(2, Math.min(5, Math.round(b.mountTiers ?? 3)));
+/** How square a grass pyramid's tiers are from above (a superellipse's power: the higher, the
+ * squarer its corners): turf has no sharp corners. The mesh and the grass blades share it. */
+export const PYRAMID_ROUND = 6;
+/** What can fill a pyramid's steps, by what its walls are (its usual first); none where it's all one material. */
+export const mountFills = (m: MountMaterial = "timber"): MountFill[] => (m === "timber" ? ["gravel", "grass", "woodchips"] : m === "stone" ? ["slab", "grass", "gravel", "woodchips"] : []);
+export const mountFillOf = (b: Mounted): MountFill | null => { const of = mountFills(b.mountMaterial); return b.mountFill && of.includes(b.mountFill) ? b.mountFill : of[0] ?? null; };
+/** A stepped pyramid's shape (ft): `width(i)` tier i's width at its foot (0: the bottom one), `th`
+ * a tier's height, `wall` how thick its timbers or stones are round the fill (0: solid), `bank` how
+ * far in a grass tier's side leans (a grass one's corners are rounded: PYRAMID_ROUND), `grassy`
+ * grass grows on its steps. The 3D pyramid, the map's
+ * mark and the blades of grass on it (grass.ts) share this. */
+export const pyramidShape = (b: Mounted) => {
+  const n = mountTiersOf(b), W = mountWidthOf(b), th = (b.raised ?? 0) / n, of = b.mountMaterial ?? "timber", fill = mountFillOf(b);
+  // (a grass one: a 2.6 ft top, then each tier a bank and a tread, the banks easy enough to mow)
+  const turf = of === "grass", run = Math.max(0, W - 2.6) / (2 * n);
+  const top = Math.min(W, 2.6 + (turf ? 2 * run : 0)), bank = turf ? Math.min(th * 0.9, run * 0.62) : 0;
+  const wall = of === "timber" ? 0.5 : of === "stone" && fill !== "slab" ? 0.6 : 0;
+  return { n, th, W, top, bank, wall, width: (i: number) => W - ((W - top) * i) / (n - 1), grassy: of === "grass" || fill === "grass" };
+};
 
 export const TEE_SURFACES: Record<TeeSurface, { label: string; color: string }> = {
   concrete: { label: "Concrete", color: "#cfcac0" },

@@ -713,6 +713,20 @@ const templateOf = (barkType: string, leafType: string) => {
   return t;
 };
 
+/** A bark's photographed pictures, the trees' own (its color, its relief, its shade), for something
+ * else with its bark on: a stump. Null where ez-tree isn't there (the hand-built trees stand in). */
+const barkMapsOf = new Map<string, { map: THREE.Texture | null; normalMap: THREE.Texture | null; aoMap: THREE.Texture | null }>();
+export const ezBarkMaps = (type: string) => {
+  if (!Tree) return null;
+  let m = barkMapsOf.get(type);
+  if (!m) {
+    const from = templateOf(type, "oak").branchesMesh.material as THREE.MeshPhongMaterial;
+    m = { map: from.map, normalMap: from.normalMap, aoMap: from.aoMap };
+    barkMapsOf.set(type, m);
+  }
+  return m;
+};
+
 // ---------------------------------------------------------------- growing that can wait
 // A course opened on a first visit needs a hundred tree models or so grown, a second or two on a
 // computer (far more on a phone), and grown all at once the page can't be clicked meanwhile; kept

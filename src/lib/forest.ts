@@ -798,13 +798,18 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
     const x0 = Math.max(0, Math.floor(cx - r * 1.2)), x1 = Math.min(W - 1, Math.ceil(cx + r * 1.2));
     const y0 = Math.max(0, Math.floor(cy - r * 1.2)), y1 = Math.min(H - 1, Math.ceil(cy + r * 1.2));
     const ir2 = 1 / (r * r);
+    // Leafy outline: the edge in smooth scallops, one for each spray of leaves round it (never
+    // pushed pixel by pixel: that reads as splats)
+    const lobes = Math.min(9, Math.max(5, Math.round(r / 2.2))), ph = (cx * 0.37 + cy * 0.71 + t * 1.3) % 6.283;
     for (let y = y0; y <= y1; y++) {
-      const dy = y + 0.5 - cy, dy2 = dy * dy, tr = (y & 511) << 9;
+      const dy = y + 0.5 - cy, dy2 = dy * dy;
       for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
         const dx = x + 0.5 - cx;
-        // Leafy outline: the edge pushed in and out by the leaf grain
-        const q = 1 - (dx * dx + dy2) * ir2 * (0.72 + LEAF[tr | (x & 511)] * 0.6);
-        if (q <= 0) continue;
+        const a = Math.atan2(dy, dx);
+        const f = 0.935 + 0.045 * Math.abs(Math.cos(a * lobes * 0.5 + ph)) + 0.02 * Math.cos(a * 3 - ph);
+        // (the scallops shape the outline only: the dome under it stays round, no ridges)
+        if ((dx * dx + dy2) * ir2 >= f * f) continue;
+        const q = 1 - (dx * dx + dy2) * ir2;
         const h = top - r + r * Math.sqrt(q);
         if (h > height[i]) { height[i] = h; kind[i] = t; }
       }
@@ -831,45 +836,77 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
       }
     }
   };
-  /** A big crown as a big tree looks from above: many leaf clumps, each about a small tree's size
-   * and lit on its own, packed over a lower, shaded body (the valleys between them), the middle
-   * highest, the outline uneven; never one great dome. */
-  const bigCrown = (cx: number, cy: number, R: number, top: number, t: number) => {
-    const tr = seeded(Math.round(cx * 9.1 + cy * 3.7) ^ 0x68e31da4);
-    stamp(cx, cy, R * 0.86, top - R * 0.55, t);
-    const rc = crownR * 1.35, n = Math.min(90, Math.round(((R / rc) ** 2) * 1.7));
-    const placed: [number, number, number][] = [];
-    const bend = tr() * Math.PI * 2;
-    for (let tries = 0; tries < n * 12 && placed.length < n; tries++) {
-      const a = tr() * Math.PI * 2;
-      // (the outline uneven: further out on some sides)
-      const reach = R * (0.82 + 0.14 * Math.cos(a * 3 + bend) + 0.06 * Math.cos(a * 5 - bend));
-      const r = rc * (0.75 + tr() * 0.55);
-      const d = Math.sqrt(tr()) * Math.max(0, reach - r * 0.7);
-      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-      if (placed.some(([px, py, pr]) => (px - x) ** 2 + (py - y) ** 2 < ((pr + r) * 0.62) ** 2)) continue;
-      placed.push([x, y, r]);
-    }
-    // (lower ones first: those out at the edge; the higher ones in the middle over them)
-    placed.sort((p, q) => Math.hypot(q[0] - cx, q[1] - cy) - Math.hypot(p[0] - cx, p[1] - cy));
-    for (const [x, y, r] of placed) {
-      const d = Math.hypot(x - cx, y - cy);
-      stamp(x, y, r, top - (d / R) * R * 0.38 - tr() * r * 0.35, t);
+  /** One tree's crown made of leaf clumps of every size, each its own round clump lit on its own
+   * (where two meet the higher one is in front: never melted together, no base under them), the
+   * crown lit as one over them, the middle highest, falling away at its edge. `ms` the clumps,
+   * each [x, y, r, rise]. */
+  const nodes = (cx: number, cy: number, R: number, top: number, t: number, ms: [number, number, number, number][]) => {
+    let rise = 0;
+    for (const m of ms) rise = Math.max(rise, m[3]);
+    const iR2 = 1 / (R * R), tx = cx - R * 0.08, ty = cy - R * 0.08;
+    for (const [mx, my, r, up] of ms) {
+      const lobes = Math.min(9, Math.max(5, Math.round(r / 2.2))), ph = (mx * 0.37 + my * 0.71 + t * 1.3) % 6.283, ir2 = 1 / (r * r);
+      const x0 = Math.max(0, Math.floor(mx - r)), x1 = Math.min(W - 1, Math.ceil(mx + r));
+      const y0 = Math.max(0, Math.floor(my - r)), y1 = Math.min(H - 1, Math.ceil(my + r));
+      for (let y = y0; y <= y1; y++) {
+        const dy = y + 0.5 - my, cdy = y + 0.5 - ty;
+        for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
+          const dx = x + 0.5 - mx, e = (dx * dx + dy * dy) * ir2;
+          if (e >= 1) continue;
+          // (the outline in deep smooth scallops, sprays of leaves)
+          const a = Math.atan2(dy, dx);
+          const f = 0.805 + 0.135 * Math.abs(Math.cos(a * lobes * 0.5 + ph)) + 0.06 * Math.cos(a * 3 - ph);
+          if (e >= f * f) continue;
+          // (a round clump, its shoulder rounded but never a cliff: no dark rim round it)
+          const u = e / (f * f), cdx = x + 0.5 - tx;
+          // (the crown round, falling away at its edge: where two trees meet, each its own tree, the
+          // nearer in front and shading the other)
+          const d2 = Math.min(1.5, (cdx * cdx + cdy * cdy) * iR2);
+          const h = top - rise - R * 0.5 - R * (1.2 * d2 + 0.35 * d2 * d2 * d2) + up * (1 - Math.pow(u, 1.4));
+          if (h > height[i]) { height[i] = h; kind[i] = t; }
+        }
+      }
     }
   };
-  /** A bigger single tree: a few leafy clumps (each lit on its own), higher in the middle; `top`
-   * its height (shadows), in pixels. */
+  /** Clumps of the sizes given, biggest first, packed over a crown `R` across (the outline uneven:
+   * further out on some sides), then small ones in any gap left, so no hole shows through. */
+  const packed = (cx: number, cy: number, R: number, sizes: number[], small: number, tr: () => number) => {
+    const bend = tr() * Math.PI * 2, out: [number, number, number][] = [];
+    const reachAt = (a: number) => R * (0.72 + 0.12 * Math.cos(a * 3 + bend) + 0.05 * Math.cos(a * 5 - bend));
+    sizes.sort((p, q) => q - p);
+    for (const r of sizes) for (let tries = 0; tries < 24; tries++) {
+      const a = tr() * Math.PI * 2, d = Math.sqrt(tr()) * Math.max(0, reachAt(a) - r * 0.85);
+      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+      if (out.some(([px, py, pr]) => (px - x) ** 2 + (py - y) ** 2 < ((pr + r) * 0.56) ** 2)) continue;
+      out.push([x, y, r]);
+      break;
+    }
+    for (let tries = 0; tries < sizes.length * 4; tries++) {
+      const a = tr() * Math.PI * 2, d = Math.sqrt(tr()) * Math.max(0, reachAt(a) - small * 0.85);
+      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+      if (out.some(([px, py, pr]) => (px - x) ** 2 + (py - y) ** 2 < (pr * 0.88) ** 2)) continue;
+      out.push([x, y, small * (0.85 + tr() * 0.3)]);
+    }
+    return out;
+  };
+  /** `n` clump sizes about `rc` across, a few big, more middling, many small (none over `most`). */
+  const clumpSizes = (n: number, rc: number, most: number, tr: () => number) => Array.from({ length: n }, () => Math.min(most, rc * (0.25 + 0.7 * tr() ** 2.4)));
+  /** A big crown as a big tree looks from above: leaf clumps of every size, each lit on its own, the
+   * crown lit as one over them; never one great dome. */
+  const bigCrown = (cx: number, cy: number, R: number, top: number, t: number) => {
+    const tr = seeded(Math.round(cx * 9.1 + cy * 3.7) ^ 0x68e31da4);
+    const rc = crownR * 1.45, n = Math.min(240, Math.round(((R / rc) ** 2) * 5.7));
+    const ms = packed(cx, cy, R, clumpSizes(n, rc, Infinity, tr), rc * 0.275, tr);
+    nodes(cx, cy, R, top, t, ms.map(([x, y, r]) => [x, y, r, r * (0.72 + tr() * 0.8)]));
+  };
+  /** A bigger single tree: leafy clumps of a few sizes (each lit on its own), higher in the
+   * middle; `top` its height (shadows), in pixels. */
   const clumpTree = (cx: number, cy: number, R: number, t: number, top = R * 1.3) => {
     if (R > crownR * 2.2) { bigCrown(cx, cy, R, top, t); return; }
     const tr = seeded(Math.round(cx * 7 + cy * 13));
-    const n = 3 + Math.round((R / crownR) * 2.5);
-    const tall = top / (R * 1.3);
-    stamp(cx, cy, R * 0.7, top, t);
-    for (let j = 0; j < n; j++) {
-      const a = tr() * Math.PI * 2, d = Math.sqrt(tr()) * R * 0.55;
-      const r = Math.min(R * 0.6, crownR * (0.8 + tr() * 0.6));
-      stamp(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r, (R * 1.25 + r * 0.4 - d * 0.3) * tall, t);
-    }
+    const rc = crownR * 1.07, n = 4 + Math.round((R / crownR) * 5.344);
+    const ms = packed(cx, cy, R, clumpSizes(n, rc, R * 0.65, tr), Math.min(R * 0.4, rc * 0.275), tr);
+    nodes(cx, cy, R, top, t, ms.map(([x, y, r]) => [x, y, r, r * (0.72 + tr() * 0.8)]));
   };
   // Natural treetops (as the 3D trees look from above): a broadleaf's crown is leaf clusters at
   // the ends of its limbs, the middle highest and gaps between them where the floor shows; a
@@ -1009,7 +1046,8 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
           continue;
         }
         const r = clear(crownR * (0.45 + u * u * 1.35) * grow * treeScale * wide);
-        if (rnd() < pineShare) tufted(x, y, r * 0.95, Math.max(r * (2.2 + rnd() * 0.9) * wide, ftTop * treeScale), t);
+        // (a pine as a leafy treetop: Classic draws every tree alike)
+        if (rnd() < pineShare) stamp(x, y, r, Math.max(r * (2.2 + rnd() * 0.9) * wide, ftTop * treeScale), t);
         else if (cover < 0.75 && rnd() < (0.75 - cover) * 0.8) clumpTree(x, y, r * 1.5, t, Math.max(r * 1.95 * wide, ftTop * treeScale));
         else stamp(x, y, r, Math.max(r * (1.9 + rnd() * 0.9) * wide, ftTop * treeScale), t);
       }
@@ -1055,7 +1093,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
     const tone = 1 + (idx % 6);
     // (its kind by its index, as the 3D view picks it, lib/treeMix; a needle tree leafy where no needle kind is allowed)
     if (vector) { const tr = seeded(idx * 7919 + 13), shape = shapeWith(shares, conifer ? "conifer" : "broadleaf"), kind = lookFor(shape, drawOf(idx, 7), shares); vtrees.push({ x: sp.x, y: sp.y, r, h: top, pine: shape === "conifer", col: asKind(treeColor(tr()), kind), seed: tr(), look: kind }); return; }
-    if (conifer) tufted(sp.x, sp.y, r, top, tone);
+    if (conifer && natural) tufted(sp.x, sp.y, r, top, tone);
     else if (natural) leafy(sp.x, sp.y, r, top, tone);
     else if (r > crownR * 1.4) clumpTree(sp.x, sp.y, r, tone, top);
     else stamp(sp.x, sp.y, r, top, tone);
@@ -1074,7 +1112,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
       vtrees.push({ x: sp.x, y: sp.y, r: t.treeType === "bush" ? r * 0.9 : r, h: t.treeType === "bush" ? r * 1.1 : top, pine: t.treeType === "conifer", col: asKind(treeColor(tr()), kind), seed: tr(), look: kind });
       continue;
     }
-    if (t.treeType === "conifer") tufted(sp.x, sp.y, r, top, tone);
+    if (t.treeType === "conifer" && natural) tufted(sp.x, sp.y, r, top, tone);
     else if (t.treeType === "bush") natural ? leafy(sp.x, sp.y, r * 0.9, Math.min(top, r * 1.1), tone, 4) : stamp(sp.x, sp.y, r * 0.9, Math.min(top, r * 1.1), tone);
     else if (natural) leafy(sp.x, sp.y, r, top, tone);
     else if (r > crownR * 1.4) clumpTree(sp.x, sp.y, r, tone, top);
@@ -1339,7 +1377,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
     sdx.push(dx); sdy.push(dy); sup.push(d * rise);
   }
   const nSteps = sdx.length;
-  const soft = crownR * 0.7;
+  const soft = crownR * (vector ? 0.7 : 0.55);
   /** How much sun reaches a pixel at height h0 (1 = full sun). */
   const sunlit = (x: number, y: number, h0: number) => {
     let shade = 0;
@@ -1385,7 +1423,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
     o2.width = mw;
     o2.height = mh;
     const g2 = o2.getContext("2d", { willReadFrequently: true })!;
-    g2.filter = `blur(${4.5 * (pt / cell)}px)`;
+    g2.filter = `blur(${(vector ? 4.5 : 2.5) * (pt / cell)}px)`;
     g2.drawImage(cov, 0, 0);
     return g2.getImageData(0, 0, mw, mh).data;
   })();
@@ -1505,7 +1543,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
       tb0 = c0[2] + (c1[2] - c0[2]) * t;
     };
     const thick = smooth(0.55, 1, cover);
-    const bump = crownR * 0.75;
+    const bump = crownR * 0.3;
     // Leaf dabs grow with the page's resolution (tile pixels per pixel), a little bigger than a pixel
     // each; the crowns' own slope is softened so the dabs carry the texture (soft: sharp dabs and
     // dark gaps between clumps read as broccoli)
@@ -1817,7 +1855,12 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
           const hl = x > 0 && height[i - 1] > 0 ? height[i - 1] + LEAF[tr | ((x - 1) & 511)] * bump : c0;
           const hd = y < H - 1 && height[i + W] > 0 ? height[i + W] + LEAF[td | (x & 511)] * bump : c0;
           const hu = y > 0 && height[i - W] > 0 ? height[i - W] + LEAF[tu | (x & 511)] * bump : c0;
-          const gx = (hr - hl) * 0.5, gy = (hd - hu) * 0.5;
+          // (where one tree meets a lower one the height drops at once: that drop is no slope of
+          // either, so the side that goes on smoothly is taken; else a thin dark seam shows there)
+          const cliff = crownR * 0.5;
+          const ex = hr - c0, wx = c0 - hl, sy = hd - c0, ny0 = c0 - hu;
+          const gx = Math.abs(ex - wx) > cliff ? (Math.abs(ex) < Math.abs(wx) ? ex : wx) : (ex + wx) * 0.5;
+          const gy = Math.abs(sy - ny0) > cliff ? (Math.abs(sy) < Math.abs(ny0) ? sy : ny0) : (sy + ny0) * 0.5;
           const lam = Math.max(0, (-gx * L.x - gy * L.y + L.z) / Math.sqrt(gx * gx + gy * gy + 1));
           const sun = sunlit(x, y, h);
           // Leaf dabs on the treetop, lit by the sun: a little paler on the sunny side of each clump,
@@ -1830,12 +1873,17 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
           const dh = DH[j00] * w00 + DH[j10] * w10 + DH[j01] * w01 + DH[j11] * w11;
           const nx = gx / bumpK + (DGX[j00] * w00 + DGX[j10] * w10 + DGX[j01] * w01 + DGX[j11] * w11) * 1.6;
           const ny = gy / bumpK + (DGY[j00] * w00 + DGY[j10] * w10 + DGY[j01] * w01 + DGY[j11] * w11) * 1.6;
-          const lit = Math.max(0, (-nx * L.x - ny * L.y + L.z) / Math.sqrt(nx * nx + ny * ny + 1));
+          const lit0 = Math.max(0, (-nx * L.x - ny * L.y + L.z) / Math.sqrt(nx * nx + ny * ny + 1));
+          // (matte: the light a little broken into lit leaves and dark gaps, and the brightest capped:
+          // no smooth sheen over a clump)
+          const broken = 0.12 + 0.8 * smooth(0.32, 0.68, lit0 * 0.85 + (dh - 0.5) * 1.3);
+          let lit = lit0 + (broken - lit0) * 0.24;
+          if (lit > 0.55) lit = 0.55 + (lit - 0.55) * 0.92;
           const occ = smooth(0.04, 0.5, dh);
           const shade = 1 - shadowK * 0.9 * (1 - sun);
           let v = (0.17 + 0.6 * lit) * (0.8 + 0.2 * occ) * shade;
-          v += smooth(0.8, 0.97, lit) * occ * sun * 0.03;
-          v += at(stands, x, y) * 0.2 + ((kind[i] % 3) - 1) * 0.025 + (lam - 0.6) * 0.28;
+          v += smooth(0.8, 0.97, lit) * occ * sun * 0.0276;
+          v += at(stands, x, y) * 0.2 + ((kind[i] % 3) - 1) * 0.025 + (lam - 0.6) * 0.19;
           // (hills read through the trees: their shaded sides darker, as from the air)
           v *= 0.58 + 0.42 * rf;
           tone(kind[i] === PINE ? pinePal : mixPals.length ? mixPals[kind[i] % mixPals.length] : woods, v);
@@ -1845,7 +1893,7 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
           const sun = sunAt(x, y);
           const ao = S(near, 0) / 255;
           // (the grass darkens in a band along the trees, as on painted maps)
-          const lit = (1 - shadowK * 0.75 * (1 - sun)) * (1 - 0.62 * shadowK * ao) * rf;
+          const lit = (1 - shadowK * 0.75 * (1 - sun)) * (1 - (vector ? 0.62 : 0.45) * shadowK * ao) * rf;
           const mott = at(mottle, x, y);
           const grain = GRAIN[tr | (x & 511)];
           if (look.grass.style === "painted") {
@@ -1900,8 +1948,9 @@ function* forestSteps(doc: CourseDoc, view: ForestView, stats: HoleStats[], opts
             const wk = 1 - rh.wall * (0.26 + 0.16 * smooth(0.86, 1, fr) - 0.06 * smooth(0.1, 0.5, fr));
             cr *= wk; cg *= wk; cb *= wk;
           }
-          // The floor under the trees, well inside the woods (fading out toward their edges)
-          const deep = smooth(0.55, 0.95, S(inWoods, 0) / 255);
+          // The floor under the trees, well inside the woods (fading out toward their edges; under
+          // Classic's treetops the ground as round them, never a darker patch)
+          const deep = vector ? smooth(0.55, 0.95, S(inWoods, 0) / 255) : 0;
           if (deep > 0) {
             if (thick > 0.5 && !opts.under) lay(floorPal, (0.5 + mott * 0.4 + grain * 0.2) * (0.35 + 0.65 * lit), deep);
             else lay(lawn, (0.45 + mott * 0.4 + grain * 0.2) * lit * 0.8, deep);
@@ -2502,7 +2551,8 @@ export const paintedFrom = (doc: CourseDoc, under = false) => [
   doc.style.treeKinds ?? null,
   // (under the 3D view: no rocks, and of a rock surface only where it is, not its look)
   doc.items.filter(i => i.type !== "label" && i.type !== "mando" && !(under && i.type === "rock"))
-    .map(i => (under && i.type === "area" && i.kind === "rock" ? { id: i.id, type: i.type, kind: i.kind, points: i.points } : { ...i, label: undefined, locked: undefined })),
+    // (a tee's line on or off isn't painted: switching it doesn't paint the trees again)
+    .map(i => (under && i.type === "area" && i.kind === "rock" ? { id: i.id, type: i.type, kind: i.kind, points: i.points } : { ...i, label: undefined, locked: undefined, ...(i.type === "tee" ? { noLine: undefined } : {}) })),
   doc.holes.map(h => ({ ...h, name: undefined, par: undefined, notes: undefined, flyKeys: undefined, flyover: undefined, sign: undefined }))
 ];
 

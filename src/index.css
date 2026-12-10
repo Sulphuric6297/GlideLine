@@ -361,6 +361,9 @@ select option:disabled {
 .dg-scroll {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  /* (a thin glass bar, no arrows: the system's own is a grey box with buttons on a computer) */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
 }
 .dg-noscrollbar {
   scrollbar-width: none;

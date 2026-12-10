@@ -10,10 +10,10 @@ import { SCRIPT_FONTS } from "./fontKinds";
 import { GOV_CREDITS } from "./geo/usgov";
 import { DHM_CREDIT } from "./geo/dkArea";
 import { latitudeOf, sunFromOf } from "./mapLook";
-import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER } from "../constants";
+import { AMENITY_KINDS, AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, STRUCTURE_KINDS, STRUCTURE_ORDER, TEE_LEVELS, TEE_ORDER, mountFillOf, mountLengthOf, mountOf, mountTurns, mountWidthOf, pyramidShape, stoneShown } from "../constants";
 import type { AmenityItem, AreaItem, BasketItem, CourseDoc, DropZoneItem, LabelItem, LidarTree, LineItem, LineStyle, MandoItem, MapStyle, MapTheme, P, PageElementId, PageElementStyle, PaperSize, StructureItem, StructureKind, TeeItem, TeeLevel, TreeItem } from "../types";
 import { cacheDelete, cacheGet, cacheSet } from "./storage";
-import { mapLayoutOf, otherTeesAs, lengthsFrom, listsEveryTee, TEE_FADE, throwLine, areaObEdges, beyondSides, drawnAreas, fairwayOutline, holeBaskets, isWall, linePath, obFor, obPicked, obRanges, sharedWalks, teeAim, walkRoutes, wallAsBuilt, wallDry, taglineOf, titleFontOf, amenityMarked, AMENITY_ROLE, stairsOnPaths } from "./course";
+import { teeFor, mapLayoutOf, otherTeesAs, lengthsFrom, listsEveryTee, TEE_FADE, throwLine, areaObEdges, beyondSides, drawnAreas, fairwayOutline, holeBaskets, isWall, linePath, obFor, obPicked, obRanges, sharedWalks, teeAim, walkRoutes, wallAsBuilt, wallDry, taglineOf, titleFontOf, amenityMarked, AMENITY_ROLE, stairsOnPaths } from "./course";
 import { boundsOf, densify, dist, nearestOnSegment, offsetPath, pathLength, pointAlong, pointInPolygon, polygonArea, rectCorners, rotatePoint, smoothPath, subPath } from "./geom";
 import { courseTotals, holeStats, isOb, isOutOfPlay, playsOf, type HoleStats } from "./holeStats";
 import { forestCanvas, forestCanvasAsync, letGoOf, paintedFrom, paintedLine, paintsAgain, paintsFromPhoto, treesOverOf, type CanopyGrid } from "./forest";
@@ -147,6 +147,9 @@ export type MapLayers = {
   canopy?: CanopyGrid | null;
   /** Labels moved or hidden by hand (the course map's page): each one marked to be picked. */
   labelAt?: MapStyle["labelAt"];
+  /** Each hole's own settings drawn: all of them (the course map), or its lines alone (a tee
+   * sign or hole page, whose circle and other tees are its own). */
+  ownHoles?: boolean | "lines";
   /** What lies over the map (the page's title, panels and the like, in the map's own pixels): the
    * hole numbers and lengths keep clear of them. */
   avoid?: { x: number; y: number; w: number; h: number }[];
@@ -184,6 +187,22 @@ export const mainLevelOf = (levels: TeeLevel[], want: TeeLevel) =>
 /** A tee color's line, all its settings: the line look's own, with what was set by hand over them.
  * `main`: drawn as the map's main line. `ownColor`: the main line in its tee's color too (a course
  * with more than one layout: each layout's line its own color, none of them the white one). */
+/** The map's settings as one hole has them: its own (MapStyle.holeStyles) over the map's. */
+export const holeStyleOf = (s: MapStyle, holeId: string, linesOnly = false): MapStyle => {
+  const h = s.holeStyles?.[holeId];
+  if (!h) return s;
+  // (a tee sign or hole page: the hole's lines drawn its way, its circle and other tees as the printout has them)
+  const of = linesOnly ? { ...h, circle: undefined, otherTees: undefined } : h;
+  const lineStyles = { ...s.lineStyles };
+  for (const [l, o] of Object.entries(h.lineStyles ?? {}) as [TeeLevel, LineStyle][]) lineStyles[l] = { ...lineStyles[l], ...o };
+  return {
+    ...s, lineStyles,
+    lineEnd: of.lineEnd === undefined ? s.lineEnd : of.lineEnd === "basket" ? "basket" : undefined,
+    lineBends: of.lineBends === undefined ? s.lineBends : of.lineBends === "plotted" ? "plotted" : undefined,
+    circle: of.circle ?? s.circle,
+    otherTees: of.otherTees === undefined ? s.otherTees : of.otherTees === "shown" ? undefined : of.otherTees
+  };
+};
 export const lineStyleOf = (s: MapStyle, level: TeeLevel, main: boolean, ownColor = false) => {
   const look = lineLookOf(s), classic = look === "classic", own = s.lineStyles?.[level] ?? {};
   const base: Required<LineStyle> = {
@@ -219,7 +238,9 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   const photo = theme === "satellite" && !!doc.background;
   const forest = theme === "forest";
   // (the tees the main layout doesn't play, when faded: how much they show; their pads and lines)
-  const teeFade = s.otherTees === "faded" ? (s.otherTeeFade ?? TEE_FADE) : 1;
+  /** The map's settings as a hole has them (the course map: its own over the map's). */
+  const atHole = (holeId: string) => (layers.ownHoles ? holeStyleOf(s, holeId, layers.ownHoles === "lines") : s);
+  const teeFadeOf = (holeId: string) => (atHole(holeId).otherTees === "faded" ? (s.otherTeeFade ?? TEE_FADE) : 1);
 
   // --- Patterns and filters
   const hatch = (id: string, color: string, gap: number, width: number, angle = 45) =>
@@ -624,7 +645,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   for (const st of layers.stats) {
     if (!st.complete) continue;
     const o = dim(st.holeId);
-    if (s.circle) {
+    if (atHole(st.holeId).circle) {
       for (const b of holeBaskets(doc, st.holeId)) out.push(`<circle cx="${n(b.x)}" cy="${n(b.y)}" r="${n(CIRCLE_ONE_FT)}" fill="none" stroke="${pal.line}" stroke-opacity="${n(0.6 * o)}" stroke-width="${n(px(1))}" stroke-dasharray="${n(px(3))} ${n(px(3))}"/>`);
     }
   }
@@ -717,7 +738,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       sink.push(`<path d="${dd}" fill="${color}"${edge}/>`);
     };
     // (where a line toward the basket stops in the painted looks: just outside its putting circle, or its mark)
-    const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts) / k) + 3 / k;
+    const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1)) / k) + 3 / k;
     let unders: string[] = [], fills: string[] = [];
     // (where a line stops, from the basket, in the painted looks: every line that comes to the
     // basket, the main one and another tee's own alike, at its putting circle, or by the basket
@@ -934,8 +955,14 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       taken?.push(pointAlong(host, atHost).point);
       return { path: [...truth.slice(0, a + 1), ...bend], alone: false, rest: shown ? trimPath(shown, atShown, shownLen) : host.slice(at.i), host: k0 };
     };
+    const s0 = s;
     for (const st of layers.stats) {
       if (!st.complete) continue;
+      // (this hole's own settings over the map's)
+      const s = layers.ownHoles ? holeStyleOf(s0, st.holeId, layers.ownHoles === "lines") : s0;
+      // (where its lines stop, by its own putting circle: drawn or not, the hole's own say)
+      const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1)) / k) + 3 / k;
+      if (classicLook) ownEnd = Math.max(short, 22 / k) + 8 / k;
       const hole = doc.holes.find(h => h.id === st.holeId)!;
       const o = dim(st.holeId);
       const basket = st.line[st.line.length - 1];
@@ -947,7 +974,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       const plotted = smoothPath(st.line, 12), bent = classicLook ? plotted : swept(plotted, sweep);
       atBasket = s.lineEnd === "basket";
       if (!classicLook) {
-        ownEnd = stop;
+        ownEnd = s.lineEnd === "basket" ? byBasket : short;
         // (its last leg, from where the line last turns to the circle, too short to hold an arrowhead:
         // this hole's lines run on to the basket, where the arrowhead has the room)
         const L = pathLength(bent), last = pointAlong(bent, Math.max(0, L - 1 / k)).angle, headLen = (9.5 / k) * Math.sqrt(mainLs.width * weight) * headSize;
@@ -978,7 +1005,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       for (const { tee, played } of others) {
         const ls = lineStyleOf(s, tee.level, false);
         if (ls.hidden || tee.noLine) continue;
-        const oT = o * teeFade;
+        const oT = o * teeFadeOf(st.holeId);
         // (as plotted, to see where it gets onto a line already drawn: one of its own all the way is swept as the main line is)
         const own = smoothPath(played, 10);
         const ownLen = pathLength(own), step = Math.max(px(2), 0.5);
@@ -1128,7 +1155,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         ];
         fills.push(`<polygon points="${pts(head)}" fill="${pal.line}" stroke="${pal.lineCasing}" stroke-width="${n(px(1))}" opacity="${o}"/>`);
       } else if (!mainTee?.noLine) drawLine(line, mainLs, true, o, basket);
-      out.push(...unders, ...fills);
+      out.push(`<g data-hole="${st.holeId}">`, ...unders, ...fills, `</g>`);
     }
   }
   out.push(`</g>`);
@@ -1202,7 +1229,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   }
   for (const b of items) if (b.type === "basket") { const p = toScreen(b); obs.push({ x: p.x, y: p.y, r: 6 * ts }); }
   // (the putting circles' rings, and the narrow lines drawn on the map: paths, walks, OB lines, fences...)
-  if (s.circle) for (const st of layers.stats) if (st.complete) for (const b of holeBaskets(doc, st.holeId)) {
+  for (const st of layers.stats) if (st.complete && atHole(st.holeId).circle) for (const b of holeBaskets(doc, st.holeId)) {
     const c = toScreen(b), R = CIRCLE_ONE_FT * k, steps = Math.max(12, Math.ceil((R * 2 * Math.PI) / 3));
     for (let i = 0; i < steps; i++) obs.push({ x: c.x + Math.cos((i / steps) * 2 * Math.PI) * R, y: c.y + Math.sin((i / steps) * 2 * Math.PI) * R, r: 0.6 * ts, thin: true });
   }
@@ -1428,7 +1455,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   const mainTees = new Set(layers.stats.map(st => st.teeId));
   // (Tee pads off: none drawn, the played one's neither; its number and line stay)
   for (const tee of s.teePads === false ? [] : (items.filter(i => i.type === "tee") as TeeItem[])) {
-    const o = dim(tee.holeId) * (mainTees.has(tee.id) ? 1 : teeFade);
+    const o = dim(tee.holeId) * (mainTees.has(tee.id) ? 1 : teeFadeOf(tee.holeId));
     const lvl = TEE_LEVELS[tee.level];
     // The pad at real size when that's big enough to see, else a minimum size
     const len = Math.max(tee.padLength * k, 9 * ts), wid = Math.max(tee.padWidth * k, 4.5 * ts);
@@ -1437,20 +1464,51 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     if (look !== "classic") {
       // (painted: its line's color, edged in cream, a soft shadow under it)
       const sh = corners.map(q => ({ x: q.x + 0.7 * ts, y: q.y + 1 * ts }));
-      sym.push(`<polygon points="${pts(sh)}" fill="${INK}" fill-opacity="0.4" stroke="${INK}" stroke-opacity="0.4" stroke-width="${n(1.8 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
-      sym.push(`<polygon points="${pts(corners)}" fill="${EARTH[tee.level] ?? lvl.color}" stroke="${CREAM}" stroke-width="${n(1.1 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
+      sym.push(`<g data-hole="${tee.holeId}"><polygon points="${pts(sh)}" fill="${INK}" fill-opacity="0.4" stroke="${INK}" stroke-opacity="0.4" stroke-width="${n(1.8 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/>`);
+      sym.push(`<polygon points="${pts(corners)}" fill="${EARTH[tee.level] ?? lvl.color}" stroke="${CREAM}" stroke-width="${n(1.1 * ts)}" stroke-linejoin="round" opacity="${n(o)}"/></g>`);
       continue;
     }
-    sym.push(`<polygon points="${pts(corners)}" fill="${lvl.color}" stroke="${lvl.color === "#f8fafc" ? "#333" : "#111"}" stroke-width="${n(0.9 * ts)}" opacity="${n(o * (mainTees.has(tee.id) ? 1 : 0.85))}"/>`);
+    sym.push(`<g data-hole="${tee.holeId}"><polygon points="${pts(corners)}" fill="${lvl.color}" stroke="${lvl.color === "#f8fafc" ? "#333" : "#111"}" stroke-width="${n(0.9 * ts)}" opacity="${n(o * (mainTees.has(tee.id) ? 1 : 0.85))}"/></g>`);
   }
   for (const b of items.filter(i => i.type === "basket") as BasketItem[]) {
     const p = toScreen(b);
-    const r = 5.2 * ts;
+    const bs = s.basketSize ?? 1, r = 5.2 * ts * bs;
     const o = Math.max(...[b.holeId, ...(b.alsoHoles ?? [])].map(h => Number(dim(h))));
     const multi = holeBaskets(doc, b.holeId).length > 1;
     // (a basket several holes play to carries each one's number)
     const number = [b.holeId, ...(b.alsoHoles ?? [])].map(h => layers.stats.find(st => st.holeId === h)).filter((st): st is HoleStats => !!st).sort((x, y) => x.number - y.number).map(st => st.label).join("/");
-    sym.push(`<g opacity="${o}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts, s.basket, number)}`);
+    // (what it stands on, to scale under its mark: a mound's ring, a pyramid's tiers, a stump, a
+    // boulder, a deck, the frame it hangs from; a longer pole has no footprint)
+    const mount = mountOf(b), mw = mountWidthOf(b);
+    let under = "";
+    if (mount && mount !== "pole") {
+      // (turned as it is in 3D)
+      const turn = mountTurns(b) ? ((b.rotation ?? 0) * Math.PI) / 180 : 0, ct = Math.cos(turn), st = Math.sin(turn);
+      const at = (u: number, v: number) => toScreen({ x: b.x + u * ct - v * st, y: b.y + u * st + v * ct });
+      const sq = (w: number, l = w) => pts([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => at((u * w) / 2, (v * l) / 2)));
+      const sw = n(Math.max(0.5 * ts, 0.25));
+      if (mount === "mound") {
+        // (as a knoll is drawn: a form line round it with ticks pointing downhill, lighter toward its top)
+        const R = (mw / 2) * k, ticks = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a); return `M${n(p.x + c * R * 0.62)} ${n(p.y + sn * R * 0.62)}L${n(p.x + c * R * 0.9)} ${n(p.y + sn * R * 0.9)}`; }).join("");
+        under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(R)}" fill="#dfeccb" fill-opacity="0.2"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(R * 0.62)}" fill="#dfeccb" fill-opacity="0.22" stroke="#1d160f" stroke-opacity="0.45" stroke-width="${sw}"/><path d="${ticks}" stroke="#1d160f" stroke-opacity="0.45" stroke-width="${sw}" stroke-linecap="round"/>`;
+      }
+      else if (mount === "pyramid") {
+        // (each tier as it's seen from above: what's on its step, inside its wall of wood or stone;
+        // grass a lighter green the higher it stands, as a mound's is)
+        const s = pyramidShape(b), of = b.mountMaterial ?? "timber", on = of === "grass" ? "grass" : of === "concrete" ? "concrete" : mountFillOf(b) ?? "slab";
+        const fill = ({ slab: ["#8f8b82", "#a3a097"], concrete: ["#b0ab9f", "#c8c4ba"], gravel: ["#a39a86", "#b5ad9b"], woodchips: ["#7a5236", "#8c6243"], grass: ["#8db565", "#8db565"] } as Record<string, string[]>)[on];
+        // (a grass one is outlined in green, not as a built thing is)
+        const wall = s.wall ? (of === "stone" ? "#7d7a72" : "#5e452d") : of === "grass" ? "#4d6b34" : "#1d160f", wide = s.wall ? n(Math.max(s.wall * k, Number(sw))) : sw;
+        for (let i = 0; i < s.n; i++) under += `<polygon points="${sq(s.width(i) - s.wall)}" fill="${fill[i % 2]}"${on === "grass" ? ' fill-opacity="0.42"' : ""} stroke="${wall}" stroke-opacity="${s.wall ? 1 : of === "grass" ? 0.85 : 0.55}" stroke-width="${wide}" stroke-linejoin="${s.wall ? "miter" : "round"}"/>`;
+      } else if (mount === "stump") under = `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k)}" fill="#c4a67b" stroke="#43362b" stroke-width="${n(Math.max(0.9 * ts, 0.14 * k))}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n((mw / 2) * k * 0.62)}" fill="#a98558" fill-opacity="0.55" stroke="#6b4a2c" stroke-opacity="0.5" stroke-width="${n(Math.max(0.4 * ts, 0.04 * k))}"/>`;
+      else if (mount === "boulder") under = `<polygon points="${pts([[-1, 0.1], [-0.72, -0.62], [-0.1, -0.86], [0.62, -0.6], [1, 0.02], [0.7, 0.66], [0.02, 0.84], [-0.66, 0.6]].map(([u, v]) => at((u * mw) / 2, (v * mw * 0.86) / 2)))}" fill="${stoneShown(b.mountStone ?? "granite")}" stroke="#55524b" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      else if (mount === "platform") under = `<polygon points="${sq(mw, mountLengthOf(b))}" fill="#a07c5a" stroke="#4d3826" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      else if (mount === "hanging") { const a = at(-mw / 2 - 0.6, 0), c = at(mw / 2 + 0.6, 0); const post = n(Math.max(0.6 * k, 1.3 * ts)), e = at(-mw / 2, 0), f = at(mw / 2, 0);
+        // (the beam, and a post at each end of it)
+        under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
+      under = `<g data-mount="${mount}">${under}</g>`;
+    }
+    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts * bs, s.basket, number, under)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
     sym.push(`</g>`);
   }
@@ -2069,7 +2127,15 @@ export const bestRotation = (doc: CourseDoc) => {
 /** The course map's page, in its frame (see MapStyle.frame): the same on every side. */
 export const renderPoster = (doc: CourseDoc, opts: PosterOptions) => {
   // (the tees the main layout doesn't play, left out when asked)
-  { const s = doc.style; if (s.otherTees === "hidden" || s.teeColors?.length) doc = otherTeesAs(doc, mapLayoutOf(doc), { mode: s.otherTees, fade: s.otherTeeFade, pads: s.teePads, colors: s.teeColors, allLengths: s.allLengths }); }
+  { const s = doc.style, all = doc; if (s.otherTees === "hidden" || s.teeColors?.length) doc = otherTeesAs(doc, mapLayoutOf(doc), { mode: s.otherTees, fade: s.otherTeeFade, pads: s.teePads, colors: s.teeColors, allLengths: s.allLengths });
+    const own = s.holeStyles, sets = own && Object.keys(own).filter(h => own[h].otherTees);
+    if (own && sets?.length) {
+      const main = new Set(all.holes.map(h => teeFor(all, h.id, mapLayoutOf(all).tee)?.id)), ids = new Set(doc.items.map(i => i.id));
+      const off = (i: CourseDoc["items"][number]) => i.type === "tee" && !!i.holeId && own[i.holeId]?.otherTees === "hidden" && !main.has(i.id);
+      const back = all.items.filter(i => i.type === "tee" && !!i.holeId && !!own[i.holeId]?.otherTees && own[i.holeId].otherTees !== "hidden" && !ids.has(i.id));
+      doc = { ...doc, items: [...doc.items.filter(i => !off(i)), ...back] };
+    }
+  }
   const out = posterPage(doc, opts);
   const f = doc.style.frame;
   if (!f) return out;
@@ -2328,7 +2394,7 @@ const posterPage = (doc: CourseDoc, opts: PosterOptions) => {
       // Pictures, QR codes and sponsors added to the map (the course's own name filled in)
       parts.push(extrasSvg(s.mapExtras, s.sponsors, "", { hole: "", par: "", length: "", course: title, name: "" }, W, H, s.font, (id, c) => `<g data-el="${id}">${c}</g>`));
       if (last) {
-        const map = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy, labelAt: s.labelAt ?? {}, avoid: covers }, "pm");
+        const map = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy, labelAt: s.labelAt ?? {}, avoid: covers, ownHoles: true }, "pm");
         parts[mapAt] = `<g data-el="map" data-box="0 0 ${n(W)} ${n(H)}" data-k="${scale}" data-rot="${rotation}">${map.svg}</g>`;
         return { svg: wrapSvg(W, H, parts.join(""), opts.dpi), width: W, height: H, page, holeLines: holeLinesOf(stats, map.toScreen) };
       }
@@ -2350,7 +2416,7 @@ const posterPage = (doc: CourseDoc, opts: PosterOptions) => {
   const scale = Math.min((map.w - 2 * room) / bw, (map.h - 2 * room) / bh);
   const center = leastOffSite(doc, box, rotation, scale, map.w, map.h, room)!;
   const view: MapView = { cx: center.x, cy: center.y, rotation, scale, width: map.w, height: map.h };
-  const { svg, toScreen } = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy }, "pm");
+  const { svg, toScreen } = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy, ownHoles: true }, "pm");
   if (title) parts.push(`<text x="${n(m)}" y="${n(m + 30 * ts)}" font-family="${titleStack((s.page?.title?.font || titleFontOf(s)))}" font-weight="700" font-size="${n(30 * ts)}" fill="${pal.ink}" letter-spacing="${n(keepsCase((s.page?.title?.font || titleFontOf(s))) ? 0 : 0.5 * ts)}">${esc(keepsCase((s.page?.title?.font || titleFontOf(s))) ? title : title.toUpperCase())}</text>`);
   const info = `${totals.complete} HOLES · PAR ${totals.par} · ${fmtDist(totals.length, doc.units).toUpperCase()}${layout && doc.layouts.length > 1 ? ` · ${layout.name.toUpperCase()} LAYOUT` : ""}`;
   parts.push(`<text x="${n(W - m)}" y="${n(m + 28 * ts)}" text-anchor="end" font-family="${font}" font-weight="600" font-size="${n(13 * ts)}" fill="${pal.inkSoft}">${esc(info)}</text>`);

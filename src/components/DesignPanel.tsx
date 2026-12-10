@@ -1,7 +1,9 @@
 // The Design step's controls: how the printed map looks (its style, colors, title block, what shows).
 import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
 import { ApplyToHoles } from "./ApplyToHoles";
-import { BASKET_MARKS, basketMark, bestRotation } from "../lib/mapSvg";
+import { bestRotation } from "../lib/mapSvg";
+import { BasketPick } from "./BasketPick";
+import { PrintLook } from "./PrintLook";
 import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
@@ -9,10 +11,11 @@ import { AREA_KINDS, TEE_LEVELS } from "../constants";
 import { RESTRICTED } from "../lib/symbols";
 import { MapLookPanel } from "./MapLookPanel";
 import { MapLines } from "./MapLines";
+import { HolePanel } from "./HolePanel";
 import { TeePadsPick, ownTees } from "./OtherTees";
-import { TEE_FADE, activeLayout, linesOf, withLines } from "../lib/course";
+import { TEE_FADE, activeLayout, followAll, linesOf, withLines } from "../lib/course";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import type { LineSettings, MapStyle, ReliefLook, SignLook, SignSettings, SignSpot } from "../types";
+import type { LineSettings, MapStyle, ReliefLook, SignLook, SignPart, SignSettings, SignSpot } from "../types";
 import { Button, ChipPick, chipCls, Field, Fold, HelpLink, OnlyGroup, Section, Segmented, Slider, TextInput, Toggle, WholePanelOnly } from "./ui";
 import { LOOK_LABEL, TREE_LOOKS, kindsOf, regionAt, sharesOf, type TreeLookId } from "../lib/treeMix";
 import { ChangeScope, HolePageLook, OwnHoles, PrintPanel, ScorecardSettings, Sponsors } from "./PrintPanel";
@@ -139,14 +142,17 @@ export function TreeKinds({ s, onStyle = setStyle, bare = false }: { s: MapStyle
 export const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.round(Math.abs(x) * 100)}%`;
 
 /** The picture's tone: brightness, contrast, color, how painted, the hills (in the Light part). */
-export function FineTuning({ s }: { s: MapStyle }) {
+export function FineTuning({ s, set = setStyle, base }: { s: MapStyle; set?: (p: Partial<MapStyle>, history?: boolean) => void; base?: MapStyle }) {
+  // (a tee sign's or hole page's own: changed where it differs from what it follows, Reset follows it again)
+  const TONE = ["light", "contrast", "colorStrength", "paint"] as const;
+  const toned = base ? TONE.some(k => s[k] !== base[k]) : TONE.some(k => s[k] !== undefined);
   return (
     // (its Reset once something's changed, as every other part's)
-    <Section title="Tone" testid="light-shadow" right={s.light !== undefined || s.contrast !== undefined || s.colorStrength !== undefined || s.paint !== undefined ? <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => setStyle({ light: undefined, contrast: undefined, colorStrength: undefined, paint: undefined })}><RotateCcw size={12} /> Reset</button> : undefined}>
-      <StyleSlider k="light" value={s.light ?? 0} label="Brightness" min={-0.3} max={0.3} step={0.02} format={signed} />
-      <StyleSlider k="contrast" value={s.contrast ?? 0} label="Contrast" min={-0.3} max={0.4} step={0.02} format={signed} />
-      <StyleSlider k="colorStrength" value={s.colorStrength ?? 1} label="Color strength" min={0.3} max={1.4} step={0.05} format={x => `${Math.round(x * 100)}%`} />
-      <StyleSlider k="paint" value={s.paint ?? 0.8} label="Painted look" min={0} max={1} step={0.05} format={x => (x < 0.25 ? "Smooth" : x < 0.7 ? "Soft bands" : "Painted bands")} />
+    <Section title="Tone" testid="light-shadow" right={toned ? <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => set(base ? { light: base.light, contrast: base.contrast, colorStrength: base.colorStrength, paint: base.paint } : { light: undefined, contrast: undefined, colorStrength: undefined, paint: undefined })}><RotateCcw size={12} /> Reset</button> : undefined}>
+      <StyleSlider k="light" onStyle={set} value={s.light ?? 0} label="Brightness" min={-0.3} max={0.3} step={0.02} format={signed} />
+      <StyleSlider k="contrast" onStyle={set} value={s.contrast ?? 0} label="Contrast" min={-0.3} max={0.4} step={0.02} format={signed} />
+      <StyleSlider k="colorStrength" onStyle={set} value={s.colorStrength ?? 1} label="Color strength" min={0.3} max={1.4} step={0.05} format={x => `${Math.round(x * 100)}%`} />
+      <StyleSlider k="paint" onStyle={set} value={s.paint ?? 0.8} label="Painted look" min={0} max={1} step={0.05} format={x => (x < 0.25 ? "Smooth" : x < 0.7 ? "Soft bands" : "Painted bands")} />
     </Section>
   );
 }
@@ -164,15 +170,20 @@ function TeeSignSettings() {
   const hole = doc.holes.find(h => h.id === holeId);
   const scope = useEditor(e => e.signScope);
   const forHole = scope === "hole" && !!hole;
-  // (what shows: a hole's own over the course's, or the course's alone)
-  const eff = forHole ? signOf(doc, hole!.id) : signOf({ style: doc.style, holes: [] }, "");
+  // (what shows: the sign in view's settings, its own over the course's, whichever the changes go
+  // to; so the panel says what that sign draws)
+  const eff = hole ? signOf(doc, hole.id) : signOf({ style: doc.style, holes: [] }, "");
   const own = (forHole ? hole!.sign : doc.style.sign) ?? {};
-  const patch = (p: SignSettings, history = true) =>
-    changeDoc(d => (forHole ? { holes: d.holes.map(h => (h.id === hole!.id ? { ...h, sign: { ...h.sign, ...p } } : h)) } : { style: { ...d.style, sign: { ...d.style.sign, ...p } } }), history);
+  // (for every hole: a hole with its own choice of the setting follows too, so every sign is as the
+  // panel says; `parts`: the shown parts changed)
+  const patch = (p: SignSettings, history = true, parts: SignPart[] = []) =>
+    changeDoc(d => (forHole
+      ? { holes: d.holes.map(h => (h.id === hole!.id ? { ...h, sign: { ...h.sign, ...p } } : h)) }
+      : { style: { ...d.style, sign: { ...d.style.sign, ...p } }, holes: d.holes.map(h => { const s = followAll(h.sign, Object.keys(p), parts); return s === h.sign ? h : { ...h, sign: s }; }) }), history);
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
-  const resetting = !!sg && (sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
+  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
   const reset = forHole
     ? null
     : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
@@ -212,13 +223,15 @@ function TeeSignSettings() {
       {eff.others === "faded" && <Slider label="How much they show" min={0.05} max={0.9} step={0.05} value={eff.fade} onChange={v => patch({ fade: v }, false)} onDone={() => useCourse.getState().commit()} format={v => `${Math.round(v * 100)}%`} />}
       <TeePadsPick testid="sign-tees" t={{ otherTees: eff.otherTees, teePads: eff.teePads, teeColors: eff.teeColors?.length ? eff.teeColors : undefined, allLengths: eff.allLengths }} fade={eff.teeFade} lengths="Lengths for every tee" onSet={p => patch(forHole ? ownTees(p) : p)} onFade={(v, h) => patch({ teeFade: v }, h)} />
       <div data-testid="sign-parts">
-        {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } })} />)}
+        {(["throwLine", "distances", "circle"] as const).map(id => <Toggle key={id} label={SIGN_PARTS.find(p => p.id === id)!.label} checked={eff.show(id)} onChange={v => patch({ show: { ...own.show, [id]: v } }, true, [id])} />)}
       </div>
+      <BasketPick testid="sign-basket" mark={eff.basketMark} size={eff.basketSize} onMark={v => patch({ basketMark: v })} onSize={v => patch({ basketSize: v }, false)}
+        back={own.basketMark !== undefined || own.basketSize !== undefined ? { label: forHole ? "Basket as on every sign" : "Basket as on the course map", onClick: () => patch({ basketMark: undefined, basketSize: undefined }) } : undefined} />
       {/* (the signs' own lines: as the course map's until one is changed here) */}
-      <PrintLines t="sign" lines={eff.lines} own={!!own.lines} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />
+      <PrintLines t="sign" lines={eff.lines} own={!!(forHole ? own.lines : eff.lines)} back={forHole ? "Lines as on every sign" : "Lines as on the course map"} throwLines={eff.show("throwLine")} onLines={(l, h) => patch({ lines: l }, h)} />
       {spots.length > 0 && (
         <Field label="Extra panel">
-          <ChipPick label="What goes in the extra panel" testid="sign-spot" value={spots.some(o => o.id === eff.spot) ? eff.spot : "green"} onChange={v => patch({ spot: v, show: { ...own.show, courseMap: undefined } })}
+          <ChipPick label="What goes in the extra panel" testid="sign-spot" value={spots.some(o => o.id === eff.spot) ? eff.spot : "green"} onChange={v => patch({ spot: v, show: { ...own.show, courseMap: undefined } }, true, ["courseMap"])}
             options={spots.map(o => { const Icon = SPOT_ICON[o.id]; return { value: o.id, label: o.label, icon: <Icon size={13} /> }; })} />
         </Field>
       )}
@@ -248,8 +261,11 @@ const MAP_TOOLS: { id: string; label: string; icon: LucideIcon }[] = [
 ];
 /** Which of the course map's tools is open (the whole panel's: none while a phone opens one). */
 const MapTool = createContext<string | null>(null);
+// (the tool open last: back to it after a hole picked on the map gives the panel to that hole)
+let lastTool = "map-style";
 function MapTools({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState("map-style");
+  const [open, setOpen0] = useState(lastTool);
+  const setOpen = (id: string) => { lastTool = id; setOpen0(id); };
   // (Show me, from the help: the tool its setting is in, opened)
   useEffect(() => {
     const on = (e: Event) => {
@@ -294,6 +310,7 @@ export function DesignPanel() {
   const done = () => useCourse.getState().commit();
   // (the tab above the page: what's shared by every download, or one of them alone)
   const tab = useEditor(e => e.designTab);
+  const sel = useEditor(e => e.designSel);
   // (shown whole: the course map's parts as a row of tools; a phone's page tools show one already)
   const whole = !useContext(OnlyGroup);
   const toGeneral = (
@@ -309,6 +326,7 @@ export function DesignPanel() {
         <Toggle label="Throw lines" checked={s.throwLines} onChange={v => setStyle({ throwLines: v })} />
         <Toggle label="Distances" checked={s.distances} onChange={v => setStyle({ distances: v })} />
         <Toggle label="Putting circle" checked={s.circle} onChange={v => setStyle({ circle: v })} />
+        <BasketPick testid="basket" mark={s.basketMark ?? "basket"} size={s.basketSize ?? 1} onMark={v => setStyle({ basketMark: v })} onSize={v => setStyle({ basketSize: v === 1 ? undefined : v }, false)} />
         <div className="mt-3"><TeePadsPick forMap testid="map-tees" t={{ otherTees: s.otherTees, teePads: s.teePads, teeColors: s.teeColors, allLengths: s.allLengths }} fade={s.otherTeeFade ?? TEE_FADE} lengths="Lengths for every layout" onSet={p => setStyle(p)} onFade={(v, h) => setStyle({ otherTeeFade: v }, h)} /></div>
         <MapLines />
       </Section>
@@ -391,21 +409,6 @@ export function DesignPanel() {
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Basket marks">
-          {BASKET_MARKS.map(m => (
-            <button
-              key={m.value}
-              role="radio"
-              aria-checked={s.basketMark === m.value}
-              data-testid={`basket-mark-${m.value}`}
-              onClick={() => setStyle({ basketMark: m.value })}
-              className={`rounded-lg border p-1 flex flex-col items-center gap-1 transition-colors ${s.basketMark === m.value ? "border-orange-500 bg-orange-500/10" : "border-white/[0.12] hover:border-zinc-500"}`}
-            >
-              <svg viewBox="0 0 40 40" className="w-10 h-10 rounded" style={{ background: s.fairway }} dangerouslySetInnerHTML={{ __html: basketMark(m.value, { x: 20, y: m.value === "flag" ? 30 : 20 }, 2, s.basket, "7") }} />
-              <span className="text-[10px] font-semibold text-zinc-300">{m.label}</span>
-            </button>
-          ))}
-        </div>
         <div className="mt-2 grid grid-cols-2 gap-x-2">
           <ColorInput label="Basket color" value={s.basket} onChange={(v, live) => setStyle({ basket: v }, !live)} onDone={done} />
           {s.markings !== "pdga" && <ColorInput label="OB" value={s.ob} onChange={(v, live) => setStyle({ ob: v }, !live)} onDone={done} />}
@@ -417,9 +420,9 @@ export function DesignPanel() {
       </Section>
         </>
       )}
-      {tab === "map" && (whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
-      {tab === "sign" && <PrintPanel t="sign" top={<TeeSignSettings />}>{toGeneral}</PrintPanel>}
-      {tab === "page" && <PrintPanel t="page" top={<HolePageLook />}>{toGeneral}</PrintPanel>}
+      {tab === "map" && (sel?.startsWith("hole:") && whole ? <HolePanel holeId={sel.slice(5)} /> : whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
+      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
       {tab === "scorecard" && <PrintPanel t="card" top={<ScorecardSettings />}>{toGeneral}</PrintPanel>}
       <WholePanelOnly>
         <div className="px-4 py-3">

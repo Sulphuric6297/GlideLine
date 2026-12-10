@@ -19,6 +19,15 @@ export const inkOn = (color: string) => {
   return Number.isNaN(lum) || lum > 0.55 ? INK : "#ffffff";
 };
 
+/** `ink` where it reads on `fill`, else dark or white, whichever does (a number's disc given a
+ * color by hand: its tee color's own ink may not show on it). No `fill`: `ink`. */
+export const inkThatReads = (ink: string, fill?: string) => {
+  if (!fill) return ink;
+  const lum = (c: string) => { const v = parseInt(c.replace("#", "").slice(0, 6), 16); return (0.3 * ((v >> 16) & 255) + 0.59 * ((v >> 8) & 255) + 0.11 * (v & 255)) / 255; };
+  const a = lum(ink), b = lum(fill);
+  return Number.isNaN(a) || Number.isNaN(b) || Math.abs(a - b) >= 0.35 ? ink : inkOn(fill);
+};
+
 // ------------------------------------------------------------------ baskets
 
 export const BASKET_MARKS: { value: BasketMark; label: string; title: string }[] = [
@@ -46,31 +55,32 @@ const basketShape = (f: (x: number, y: number) => string, u: number, ink: string
  * A basket on the map, drawn as the chosen mark, centered on `p` (a mark is about 15 units tall).
  * `color` is the style's basket color; `label` is the hole number.
  */
-export const basketMark = (mark: BasketMark, p: P, u: number, color: string, label = "") => `<g data-mark="${mark}">${markBody(mark, p, u, color, label)}</g>`;
+export const basketMark = (mark: BasketMark, p: P, u: number, color: string, label = "", under = "") => `<g data-mark="${mark}">${markBody(mark, p, u, color, label, under)}</g>`;
 
-const markBody = (mark: BasketMark, p: P, u: number, color: string, label: string) => {
+/** `under`: what the basket stands on, drawn under the mark but over its pale halo, which would wash it out. */
+const markBody = (mark: BasketMark, p: P, u: number, color: string, label: string, under: string) => {
   const f = (x: number, y: number) => `${n(p.x + x * u)} ${n(p.y + y * u)}`;
   const halo = "#ffffff";
   switch (mark) {
     case "badge": {
       const ink = inkOn(color);
       const b = basketShape((x, y) => f(x * 0.62, y * 0.62), u * 0.62, ink, ink, false);
-      return `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(7.6 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(0.9 * u)}"/>${b.body}`;
+      return `${under}<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(7.6 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(0.9 * u)}"/>${b.body}`;
     }
     case "flag": {
       // The cup at the basket's spot, the flag above it
       const g = (x: number, y: number) => f(x, y - 6.4);
       const flag = `M${g(0.5, -7.4)}L${g(7.4, -5)}L${g(0.5, -2.6)}Z`;
       const pole = `M${g(0, 6.3)}L${g(0, -7.6)}`;
-      return `<path d="${pole}${flag}" fill="${halo}" fill-opacity="0.7" stroke="${halo}" stroke-opacity="0.7" stroke-width="${n(2 * u)}" stroke-linejoin="round" stroke-linecap="round"/><ellipse cx="${n(p.x)}" cy="${n(p.y)}" rx="${n(2.6 * u)}" ry="${n(1.05 * u)}" fill="${INK}"/><path d="${pole}" stroke="${INK}" stroke-width="${n(0.9 * u)}" stroke-linecap="round"/><path d="${flag}" fill="${color}" stroke="${INK}" stroke-width="${n(0.6 * u)}" stroke-linejoin="round"/>`;
+      return `<path d="${pole}${flag}" fill="${halo}" fill-opacity="0.7" stroke="${halo}" stroke-opacity="0.7" stroke-width="${n(2 * u)}" stroke-linejoin="round" stroke-linecap="round"/>${under}<ellipse cx="${n(p.x)}" cy="${n(p.y)}" rx="${n(2.6 * u)}" ry="${n(1.05 * u)}" fill="${INK}"/><path d="${pole}" stroke="${INK}" stroke-width="${n(0.9 * u)}" stroke-linecap="round"/><path d="${flag}" fill="${color}" stroke="${INK}" stroke-width="${n(0.6 * u)}" stroke-linejoin="round"/>`;
     }
     case "target":
-      return `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(6 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(1.1 * u)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(3.3 * u)}" fill="none" stroke="${INK}" stroke-width="${n(0.85 * u)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(1.1 * u)}" fill="${INK}"/>`;
+      return `${under}<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(6 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(1.1 * u)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(3.3 * u)}" fill="none" stroke="${INK}" stroke-width="${n(0.85 * u)}"/><circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(1.1 * u)}" fill="${INK}"/>`;
     case "number":
-      return `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(7.4 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(1 * u)}"/><text x="${n(p.x)}" y="${n(p.y + 0.4 * u)}" text-anchor="middle" dominant-baseline="central" font-family="Oswald, 'Arial Narrow', Arial, sans-serif" font-weight="700" font-size="${n((label.length > 1 ? 8.4 : 9.6) * u)}" fill="${inkOn(color)}">${esc(label || "•")}</text>`;
+      return `${under}<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(7.4 * u)}" fill="${color}" stroke="${INK}" stroke-width="${n(1 * u)}"/><text x="${n(p.x)}" y="${n(p.y + 0.4 * u)}" text-anchor="middle" dominant-baseline="central" font-family="Oswald, 'Arial Narrow', Arial, sans-serif" font-weight="700" font-size="${n((label.length > 1 ? 8.4 : 9.6) * u)}" fill="${inkOn(color)}">${esc(label || "•")}</text>`;
     default: {
       const b = basketShape(f, u, INK, color, true);
-      return `<path d="${b.outline}" fill="${halo}" fill-opacity="0.65" stroke="${halo}" stroke-opacity="0.65" stroke-width="${n(2.2 * u)}" stroke-linejoin="round" stroke-linecap="round"/>${b.body}`;
+      return `<path d="${b.outline}" fill="${halo}" fill-opacity="0.65" stroke="${halo}" stroke-opacity="0.65" stroke-width="${n(2.2 * u)}" stroke-linejoin="round" stroke-linecap="round"/>${under}${b.body}`;
     }
   }
 };

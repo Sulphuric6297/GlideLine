@@ -1,0 +1,1 @@
+import{i as r}from"./App-DwOE_r2A.js";import{B as o}from"./geotiff-CwTwEL-g.js";import"./index-BRsup5fU.js";import"./exports-BwvvD4Mo.js";import"./pace-rQS7XVx-.js";import"./raster-yf7Qrd9K.js";import"./useRelief-DsCAA6fZ.js";class c extends o{decodeBlock(e){return r(new Uint8Array(e)).buffer}}export{c as default};

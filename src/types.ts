@@ -7,6 +7,12 @@ export type P = { x: number; y: number };
 export type TeeLevel = "gold" | "blue" | "white" | "red" | "green" | "purple";
 export type TeeSurface = "concrete" | "turf" | "rubber" | "pavers" | "gravel" | "natural";
 export type PinPosition = "A" | "B" | "C" | "D";
+/** What a raised basket stands on (or hangs from). */
+export type BasketMount = "pole" | "mound" | "pyramid" | "stump" | "boulder" | "platform" | "hanging";
+/** What a pyramid under a basket is built of. */
+export type MountMaterial = "timber" | "stone" | "concrete" | "grass";
+/** What's on a wood or stone pyramid's steps (a stone one's usual: capstone slabs). */
+export type MountFill = "gravel" | "grass" | "woodchips" | "slab";
 
 export interface BaseItem {
   id: string;
@@ -53,6 +59,24 @@ export interface BasketItem extends BaseItem {
   raised?: number;
   /** Its make and model, as typed or brought in from a file (e.g. "Discraft ChainStar"). */
   model?: string;
+  /** What it stands on, `raised` above the ground (unset: in the ground; raised with none said, a
+   * longer pole). */
+  mount?: BasketMount;
+  /** A pyramid's tiers (unset: 3). */
+  mountTiers?: number;
+  /** A pyramid's material (unset: timber). */
+  mountMaterial?: MountMaterial;
+  /** What fills a wood or stone pyramid's steps (unset: gravel in wood, capstones on stone). */
+  mountFill?: MountFill;
+  /** Its mount's width on the ground, ft (unset: the mount's usual for its height). */
+  mountWidth?: number;
+  /** A platform's other side, ft (unset: square). */
+  mountLength?: number;
+  /** A boulder's stone (unset: granite) and its shape's seed (unset: its size's own). */
+  mountStone?: RockStone;
+  mountSeed?: number;
+  /** Its own band color (unset: the course's). */
+  band?: string;
 }
 
 /** A mandatory: the disc must pass on this side of it (an arrow sign on a post or a tree). */
@@ -475,7 +499,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings };
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -658,6 +682,13 @@ export interface Sponsor {
 export interface HolePageSettings {
   /** The usual page, or the hole's picture across the whole page with its number (unset: usual). */
   look?: "standard" | "justhole";
+  /** The other holes on the page's map: faded (unset), left out, or as clear as its own. */
+  others?: "faded" | "hidden" | "shown";
+  /** How much the other holes show when faded (0..1; unset 0.35). */
+  fade?: number;
+  /** Parts of the page's map shown or left out (unset: the throw lines shown, the distances and
+   * putting circle as on the course map). */
+  show?: Partial<Record<"throwLine" | "distances" | "circle", boolean>>;
   /** The tees its layout doesn't play: as clear as its own (unset), faded, or left out. */
   otherTees?: OtherTees;
   /** How much they show when faded (0..1; unset 0.35). */
@@ -670,11 +701,21 @@ export interface HolePageSettings {
   allLengths?: boolean;
   /** The pages' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** Its own map style over the course map's (trees, light, elevation and the rest; unset: the course map's). */
+  style?: OwnStyle;
+  /** How its maps draw the baskets: their mark and size (unset: the course map's). */
+  basketMark?: BasketMark;
+  basketSize?: number;
   layout?: Record<string, PiecePlace>;
   extras?: PrintExtra[];
 }
 /** The tees a layout doesn't play, on a printout: as clear as its own, faded, or left out. */
 export type OtherTees = "shown" | "faded" | "hidden";
+/** A printout's own map style: each field set here over the course map's (null: left unset there). */
+export type OwnStyle = { [K in Exclude<keyof MapStyle, "lookParts">]?: MapStyle[K] | null } & {
+  /** Each part's own look, part by part (null: the style's own here, where the course map's has one). */
+  lookParts?: { [P in keyof NonNullable<MapStyle["lookParts"]>]?: NonNullable<MapStyle["lookParts"]>[P] | null } | null;
+};
 /** How throw lines are drawn (the course map's, or a tee sign's or hole page's own: all of them
  * together, each unset as it starts). */
 export type LineSettings = Pick<MapStyle, "lineLook" | "lineStyles" | "linesMeet" | "lineWeight" | "arrowLook" | "arrowSize" | "lineEnd" | "lineBends">;
@@ -695,6 +736,11 @@ export interface SignSettings {
   allLengths?: boolean;
   /** The signs' own throw lines (unset: the course map's). */
   lines?: LineSettings;
+  /** Its own map style over the course map's (trees, light, elevation and the rest; unset: the course map's). */
+  style?: OwnStyle;
+  /** How its maps draw the baskets: their mark and size (unset: the course map's). */
+  basketMark?: BasketMark;
+  basketSize?: number;
   /** Parts shown or left out (unset: as by default). */
   show?: Partial<Record<SignPart, boolean>>;
   /** What fills a wide sign's spot under the notes (unset: the course map). */
@@ -778,6 +824,17 @@ export interface PageImage {
 }
 
 /** A tee color's throw line on the course map, as set by hand (unset: the line look's own). */
+/** A hole's own settings on the course map: each unset one is the map's. */
+export type HoleMapStyle = {
+  /** Each tee color's line on this hole, over the map's own for that color. */
+  lineStyles?: Partial<Record<TeeLevel, LineStyle>>;
+  lineEnd?: "circle" | "basket";
+  lineBends?: "swept" | "plotted";
+  /** Its putting circle drawn or not. */
+  circle?: boolean;
+  /** Its other tees: shown, faded or left off. */
+  otherTees?: "shown" | "faded" | "hidden";
+};
 export interface LineStyle {
   color?: string;
   dash?: "solid" | "dashed" | "dotted";
@@ -809,6 +866,8 @@ export interface MapStyle {
   mapLayout?: string;
   /** Each tee color's line as set by hand, over the line look's own. */
   lineStyles?: Partial<Record<TeeLevel, LineStyle>>;
+  /** One hole's own settings on the course map, over the map's (by the hole's id). */
+  holeStyles?: Record<string, HoleMapStyle>;
   /** Where another tee's line meets the main one: it joins it (unset) or runs alongside it. */
   linesMeet?: "alongside";
   /** Every throw line's width, times the line look's own (unset: 1). */
@@ -877,6 +936,8 @@ export interface MapStyle {
   basketBand?: string;
   /** How baskets are drawn on printed maps and tee signs. */
   basketMark: BasketMark;
+  /** The baskets' size on the map, times their own (unset: 1). */
+  basketSize?: number;
   /** Colors for regulated areas: the common map habit (red OB, purple out of play) or the PDGA
    * course marking colors (white OB, red out of play). Hazards are yellow, casual areas blue, mando
    * lines and drop zones orange in both. */
