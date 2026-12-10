@@ -12,6 +12,7 @@ import { api, SERVER } from "../auth/api";
 import { useServerCourse } from "../auth/courses";
 import { ColorSwatches } from "./ColorSwatches";
 import { FontPicker } from "./FontPicker";
+import { sizeAllLike } from "./PageEditor";
 import { HolePicker } from "./PrintPanel";
 import { Disc, SHEET, SheetFold, tileCls, useUnfold } from "./mobile/SheetFold";
 import { duplicatePicked, moreOf, orderOf, patchPicked, pickedOf, removePicked, reorderPicked, resetPicked, takeOpening, type TargetKey } from "./printouts";
@@ -40,9 +41,9 @@ function Swatch({ value, label, icon, on, onClick }: { value: string; label: str
 
 /** A phone's Size: the piece's size from small to big, shown on the page as the slider moves and
  * kept when it's let go (one undo step). */
-function SizeSlider({ pt, scale, onGrow, onGrowLive }: { pt?: number; scale?: number; onGrow: (f: number) => void; onGrowLive?: (f: number | null) => void }) {
+function SizeSlider({ pt, scale, range, onGrow, onGrowLive }: { pt?: number; scale?: number; range?: [number, number]; onGrow: (f: number) => void; onGrowLive?: (f: number | null) => void }) {
   const now = pt ?? (scale ?? 1) * 100;
-  const [min, max] = pt !== undefined ? [4, Math.max(120, Math.ceil(now * 2))] : [20, Math.max(400, Math.ceil(now * 2))];
+  const [min, max] = range ?? (pt !== undefined ? [4, Math.max(120, Math.ceil(now * 2))] : [20, Math.max(400, Math.ceil(now * 2))]);
   const [held, setHeld] = useState<number | null>(null);
   const v = held ?? now;
   const done = () => {
@@ -174,6 +175,8 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
           <button className={b} aria-label="Smaller" title="Smaller" onClick={() => onGrow(1 / 1.12)}><Minus size={15} /></button>
           <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[38px] text-center">{size}</span>
           <button className={b} aria-label="Bigger" title="Bigger" onClick={() => onGrow(1.12)}><Plus size={15} /></button>
+          {/* (sized apart from the rest of its kind: every one of them made this size) */}
+          {p.allOf && <button className={`${b} px-2 text-[12px] font-semibold whitespace-nowrap`} title={`Make all ${p.allOf} this size`} aria-label={`Apply to all ${p.allOf}`} onClick={() => sizeAllLike(id.slice(6))} data-testid="piece-size-all">Apply to all</button>}
         </span>
       )}
       {(has.color || has.fill) && sep}
@@ -244,7 +247,10 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
         {has.align && <button className={`${b} flex-1 rounded-[12px] bg-white/[0.07]`} aria-label={`Lines: ${align === "start" ? "left" : align === "middle" ? "centered" : "right"}`} onClick={() => patchPicked(t, id, { align: nextAlign })}><AlignIcon size={17} /></button>}
       </div>
     );
-    const sizeBody = has.size && size !== null && <SizeSlider pt={p.pt} scale={p.scale} onGrow={onGrow} onGrowLive={has.url ? undefined : onGrowLive} />;
+    const sizeBody = has.size && size !== null && <>
+      <SizeSlider pt={p.pt} scale={p.scale} range={id.startsWith("label:") ? [30, 400] : undefined} onGrow={onGrow} onGrowLive={has.url ? undefined : onGrowLive} />
+      {p.allOf && <button className="mt-3 w-full min-h-[44px] rounded-full bg-white/[0.1] active:bg-white/[0.18] text-[14px] font-semibold text-zinc-50" onClick={() => sizeAllLike(id.slice(6))} data-testid="piece-size-all">Apply to all {p.allOf}</button>}
+    </>;
     const panels: Record<string, [string, ReactNode]> = {
       link: ["Where it takes you", linkBody],
       font: [has.font ? "Font" : "Lettering", <>

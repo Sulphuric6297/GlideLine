@@ -919,8 +919,13 @@ export interface MapStyle {
   /** Labels on the course map dragged on the Design page ("num:HOLE", "dist:HOLE", "name:ITEM",
    * "tag:ITEM", "text:ITEM"): moved by (dx, dy) feet on the ground, or hidden. `placed`: moved
    * from where the label goes by itself now, clear of the lines and pads (unset: from where it
-   * went before labels kept clear, so a label dragged then stays where it was put). */
-  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean }>;
+   * went before labels kept clear, so a label dragged then stays where it was put). `size`: its
+   * own size, times its kind's (sizes). Symbols ("am:ITEM", "mando:ITEM", "dz:ITEM",
+   * "basket:ITEM") are sized or hidden, never moved off what they mark. */
+  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean; size?: number }>;
+  /** How big each kind of label or symbol is on the course map, times as it starts ("num",
+   * "dist", "name", "tag", "walk", "text", "mando", "dz", "am:KIND"; baskets: basketSize). */
+  sizes?: Record<string, number>;
   /** How wide every walk to the next tee is, ft (a hole's own walk width wins; unset: 6). */
   walkWidth?: number;
   /** How tee signs look (a hole's own settings go over these). */

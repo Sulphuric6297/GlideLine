@@ -1,6 +1,6 @@
 import { test as plain, expect as plainExpect } from "@playwright/test";
 import { test, expect, addHole, blankCourse, classicLook, course, editorState, importSite } from "./fixtures";
-import { areaPath, autoWalks, createAmenity, createArea, createBasket, createDropZone, createEmptyCourse, createLine, createMando, createTee, createTree, curves, drawnAreas, linePath, newHole, normalizeCourse, widthAlong, widthsWithEnd, widthsWithout, widthsWithPoint, widthVaries } from "../../src/lib/course";
+import { areaPath, autoWalks, createAmenity, createArea, createBasket, createDropZone, createEmptyCourse, createLine, createMando, createTee, createTree, curves, drawnAreas, linePath, newHole, normalizeCourse, otherTeesAs, widthAlong, widthsWithEnd, widthsWithout, widthsWithPoint, widthVaries } from "../../src/lib/course";
 import { contourInterval, meander, paintedFrom, paintedLine } from "../../src/lib/forest";
 import { contoursOf, reliefExaggeration } from "../../src/lib/relief";
 import { dist, distanceToPath } from "../../src/lib/geom";
@@ -1668,6 +1668,82 @@ test("the course map's page edited like Canva: pick, drag, size, style, hide; te
   await page.keyboard.press("Delete");
   await expect.poll(async () => (await style()).texts.length).toBe(1);
   expect((await course(page)).holes).toHaveLength(1);
+});
+
+plain("course map: each label and mark sized on its own or with its kind, marks kept on what they mark; Choose tees faded", () => {
+  const doc = sample();
+  const [h1] = doc.holes;
+  const rest = createAmenity({ x: 200, y: 560 }, "restroom"), m = createMando({ x: 250, y: 520 }, h1.id);
+  doc.items.push(rest, m);
+  doc.style.amenityMarks = "all";
+  const view = { cx: 300, cy: 450, rotation: 0, scale: 1.5, width: 900, height: 700 };
+  const draw = (s: Partial<typeof doc.style>) => { const d = { ...doc, style: { ...doc.style, ...s } }; return renderMapLayers(d, view, { stats: d.holes.map(h => holeStats(d, h)), contours: null, hillshade: null, textScale: 1, fontFamily: d.style.font, labelAt: d.style.labelAt ?? {}, sizes: d.style.sizes }, "t").svg; };
+  const group = (svg: string, id: string) => { const i = svg.indexOf(`data-label="${id}"`); return i < 0 ? "" : svg.slice(i, i + 160); };
+  // Nothing sized: drawn as before, each mark there to be picked
+  const before = draw({});
+  plainExpect(before).not.toMatch(/data-label="[^"]*"><g transform="translate\([^)]*\) scale\(/);
+  for (const id of [`num:${h1.id}`, `am:${rest.id}`, `mando:${m.id}`]) plainExpect(group(before, id)).not.toBe("");
+  plainExpect(before).toMatch(/data-label="basket:/);
+  // One hole number half as big again; all of them twice; a restroom's kind
+  plainExpect(group(draw({ labelAt: { [`num:${h1.id}`]: { dx: 0, dy: 0, size: 1.5 } } }), `num:${h1.id}`)).toContain("scale(1.5)");
+  plainExpect(group(draw({ labelAt: { [`num:${h1.id}`]: { dx: 0, dy: 0, size: 1.5 } }, sizes: { num: 2 } }), `num:${h1.id}`)).toContain("scale(3)");
+  plainExpect(group(draw({ sizes: { "am:restroom": 1.25 } }), `am:${rest.id}`)).toContain("scale(1.25)");
+  // (a mark is never moved off what it marks)
+  plainExpect(group(draw({ labelAt: { [`am:${rest.id}`]: { dx: 40, dy: 40 } } }), `am:${rest.id}`)).toBe(group(before, `am:${rest.id}`));
+  // A gate sized: each post where it stands, only drawn bigger
+  const g1 = createMando({ x: 330, y: 380 }, h1.id), g2 = createMando({ x: 350, y: 380 }, h1.id);
+  g1.pairId = g2.id; g2.pairId = g1.id;
+  doc.items.push(g1, g2);
+  const gid = `mando:${[g1, g2].sort((x, y) => (x.id < y.id ? -1 : 1))[0].id}`;
+  const posts = (svg: string) => [...group(svg, gid).length ? svg.slice(svg.indexOf(`data-label="${gid}"`)).split("</g></g></g>")[0].matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)" fill="#ffffff"/g) : []].map(m => [Number(m[1]), Number(m[2]), Number(m[3])]);
+  const small = posts(draw({})), big = posts(draw({ labelAt: { [gid]: { dx: 0, dy: 0, size: 2 } } }));
+  plainExpect(small).toHaveLength(2);
+  plainExpect(big.map(q => [q[0], q[1]])).toEqual(small.map(q => [q[0], q[1]]));
+  plainExpect(big[0][2]).toBeCloseTo(small[0][2] * 2, 1);
+  // Choose tees with Alternates faded: the tees picked faded, the rest left out
+  doc.items.push(createTee(h1.id, { x: 160, y: 620 }, "red"), createTee(h1.id, { x: 250, y: 500 }, "white"));
+  const shown = otherTeesAs(doc, doc.layouts[0], { mode: "faded", colors: ["white"] });
+  plainExpect(shown.style.otherTees).toBe("faded");
+  plainExpect(shown.items.filter(i => i.type === "tee" && i.holeId === h1.id).map(i => (i as { level: string }).level).sort()).toEqual(["blue", "white"]);
+  plainExpect(otherTeesAs(doc, doc.layouts[0], { colors: ["white"] }).style.otherTees).toBeUndefined();
+});
+
+test("course map: a hole number and a basket sized on the page, Apply to all; a basket stays where it is", async ({ page }) => {
+  await blankCourse(page);
+  const hole = await addHole(page, { x: 300, y: 700 }, { x: 650, y: 700 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "3 Map" }).click();
+  const style = async () => (await course(page)).style;
+  const num = page.getByTestId("design-page").locator(`[data-label="num:${hole.id}"]`);
+  await num.click();
+  await expect(page.getByTestId("page-corner")).toHaveCount(4);
+  const size = page.getByTestId("piece-size");
+  await size.getByRole("button", { name: "Bigger" }).click();
+  await size.getByRole("button", { name: "Bigger" }).click();
+  await expect.poll(async () => (await style()).labelAt?.[`num:${hole.id}`]?.size ?? 1).toBeCloseTo(1.254, 2);
+  await page.getByTestId("piece-size-all").click();
+  await expect.poll(async () => (await style()).sizes?.num ?? 1).toBeCloseTo(1.254, 2);
+  expect((await style()).labelAt?.[`num:${hole.id}`]).toBeUndefined();
+  await expect(page.getByTestId("piece-size-all")).toHaveCount(0);
+  // A basket: its hole first, then the basket; sized, and a drag on it doesn't move it; Apply to
+  // all is the map's Basket size
+  await page.keyboard.press("Escape");
+  const basket = page.getByTestId("design-page").locator('[data-label^="basket:"]').first();
+  await basket.click();
+  expect((await editorState(page)).designSel).toBe(`hole:${hole.id}`);
+  const b = (await basket.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 50, b.y + b.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  expect((await editorState(page)).designSel).toMatch(/^label:basket:/);
+  const id = (await editorState(page)).designSel!.slice(6);
+  expect((await style()).labelAt?.[id]).toBeUndefined();
+  await size.getByRole("button", { name: "Smaller" }).click();
+  await expect.poll(async () => (await style()).labelAt?.[id]?.size ?? 1).toBeLessThan(1);
+  await page.getByTestId("piece-size-all").click();
+  await expect.poll(async () => (await style()).basketSize ?? 1).toBeLessThan(1);
+  expect((await style()).labelAt?.[id]).toBeUndefined();
 });
 
 test("the map stays put on the Design page; its labels are dragged, hidden and put back", async ({ page }) => {

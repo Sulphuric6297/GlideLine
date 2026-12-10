@@ -161,7 +161,7 @@ export function PrintPanel({ t, top, children }: { t: TargetKey; top?: React.Rea
       <Section title={<span className="flex items-center gap-1.5"><ListTree size={14} /> Layers</span>} testid="print-layers" help="printout-editing">
         <Layers t={t} />
         {t === "map" && Object.values(doc.style.labelAt ?? {}).some(o => o.hidden) && (
-          <button className="mt-2 text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => changeDoc(d => ({ style: { ...d.style, labelAt: Object.fromEntries(Object.entries(d.style.labelAt ?? {}).map(([k, o]) => [k, { ...o, hidden: undefined }])) } }))} data-testid="page-show-labels"><Eye size={12} /> Show the hidden labels on the map ({Object.values(doc.style.labelAt ?? {}).filter(o => o.hidden).length})</button>
+          <button className="mt-2 text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1" onClick={() => changeDoc(d => ({ style: { ...d.style, labelAt: Object.fromEntries(Object.entries(d.style.labelAt ?? {}).map(([k, o]) => [k, { ...o, hidden: undefined }])) } }))} data-testid="page-show-labels"><Eye size={12} /> Show the hidden labels and marks on the map ({Object.values(doc.style.labelAt ?? {}).filter(o => o.hidden).length})</button>
         )}
       </Section>
       {children}

@@ -12,7 +12,7 @@ import { followName, keepsItsSize, keepsItsTurn, sizedPlace, type Extra, type Pl
 import { autoRules, hiddenAtFirst, isSheet, scorecardPlace, signOf, STAT_WORDS, type SignSize } from "../lib/teeSign";
 import { changeDoc, getDoc, updateHole, useEditor } from "../state/course";
 import type { CourseDoc, PrintExtra, SignPart } from "../types";
-import { duplicateDesignSel, elementOf, elementLabel, isShown, moveDesignEl, patchImage, patchLabel, patchPage, patchText, removeDesignSel, setShown, sizeDesignEl } from "./PageEditor";
+import { duplicateDesignSel, elementOf, elementLabel, isShown, labelKindAll, labelSizeOf, moveDesignEl, patchImage, patchLabel, patchPage, patchText, removeDesignSel, setShown, sizeDesignEl } from "./PageEditor";
 
 export type TargetKey = "map" | "sign" | "page" | "card";
 type Box = { x: number; y: number; w: number; h: number };
@@ -44,6 +44,9 @@ export type Picked = {
   rot?: number;
   /** The holes something added is on (unset: every hole). */
   holes?: string[];
+  /** A label or symbol on the course map sized apart from its kind: every one of its kind, said
+   * (Apply to all hole numbers). */
+  allOf?: string;
   /** It can have a font, lettering color, panel color (each settable even when unset)... */
   has: { font: boolean; color: boolean; fill: boolean; bold: boolean; italic: boolean; align: boolean; text: boolean; url: boolean; opacity: boolean; size: boolean; turn: boolean; holes: boolean };
   /** Delete takes it away (what was added) rather than hiding it. */
@@ -308,7 +311,10 @@ export const pickedOf = (doc: CourseDoc, t: TargetKey, id: string): Picked | nul
   if (t === "map") {
     const e = elementOf(doc, id);
     if (!e) return null;
-    if (e.kind === "label") return { label: elementLabel(doc, id), kind: "label", has: { ...none, size: false, opacity: false, turn: false }, removable: false, duplicable: false, changed: !!doc.style.labelAt?.[e.id], inherit: LABELS_FONT, lines: false };
+    if (e.kind === "label") {
+      const z = labelSizeOf(doc, e.id);
+      return { label: elementLabel(doc, id), kind: "label", scale: z.size, allOf: Math.abs(z.own - 1) > 0.005 ? labelKindAll(doc, e.id) : undefined, has: { ...none, size: true, opacity: false, turn: false }, removable: false, duplicable: false, changed: !!doc.style.labelAt?.[e.id], inherit: LABELS_FONT, lines: false };
+    }
     if (e.kind === "text") {
       const x = e.text;
       return { label: elementLabel(doc, id), kind: "text", pt: x.size, font: x.font, color: x.color, fill: x.bg, bold: x.bold, italic: x.italic, align: x.align, text: x.text, opacity: x.opacity, rot: x.rot, has: { ...none, font: true, color: true, fill: true, bold: true, italic: true, align: true, text: true }, removable: true, duplicable: true, changed: !!x.bg || !!x.rot || x.opacity !== undefined, inherit: LABELS_FONT, lines: true, placeholder: "Type here" };

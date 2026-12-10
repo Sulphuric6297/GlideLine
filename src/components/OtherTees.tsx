@@ -75,6 +75,8 @@ export function TeePadsControl({ t, own, ownLevel, many, onSet, lengths, testid 
           })}
         </div>
       )}
+      {/* (the alternates picked drawn faintly, as Alternates faded draws them all) */}
+      {value === "custom" && picked.length > 0 && <div className="mt-2" data-testid={`${testid}-fade-picked`}><Toggle label="Faded" checked={t.otherTees === "faded"} onChange={v => onSet({ otherTees: v ? "faded" : undefined })} /></div>}
       {lengths && (value === "own" || value === "custom") && <div className="mt-2"><Toggle label={lengths} checked={!!t.allLengths} onChange={v => onSet({ allLengths: v || undefined })} /></div>}
     </>
   );
@@ -103,7 +105,7 @@ export function TeePadsPick({ forMap, t, fade, onSet, onFade, lengths, testid }:
       <Field label="Tees" help="other-tees">
         <TeePadsControl t={t} own={layout?.name ?? null} ownLevel={ownLevelOf(doc, layout?.tee)} many={forMap} onSet={onSet} lengths={lengths} testid={testid} />
       </Field>
-      {teeShowOf(t) === "faded" && <Slider label="Alternates faded to" min={0.05} max={0.9} step={0.05} value={fade} onChange={v => onFade(v, false)} onDone={commit} format={v => `${Math.round(v * 100)}%`} />}
+      {(teeShowOf(t) === "faded" || (teeShowOf(t) === "custom" && t.otherTees === "faded")) && <Slider label="Alternates faded to" min={0.05} max={0.9} step={0.05} value={fade} onChange={v => onFade(v, false)} onDone={commit} format={v => `${Math.round(v * 100)}%`} />}
     </div>
   );
 }
