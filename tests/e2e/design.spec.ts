@@ -518,7 +518,7 @@ plain("a line's length and a hole's number keep clear of pads, lines and each ot
   const on = (q: { x: number; y: number }) => ({ x: 450 + (q.x - 300) * 1.5, y: 350 + (q.y - 450) * 1.5 });
   const off = (q: { x: number; y: number }) => ({ x: 300 + (q.x - 450) / 1.5, y: 450 + (q.y - 350) / 1.5 });
   const draw = (d: typeof doc) => renderMapLayers(d, view, { stats: d.holes.map(h => holeStats(d, h)), contours: null, hillshade: null, textScale: 1, fontFamily: d.style.font, labelAt: d.style.labelAt ?? {} }, "t").svg;
-  const at = (svg: string, id: string) => { const m = svg.match(new RegExp(`<g data-label="${id}">(?:<g[^>]*>)?<text x="([-\\d.]+)" y="([-\\d.]+)"`))!; return { x: +m[1], y: +m[2] }; };
+  const at = (svg: string, id: string) => { const m = svg.match(new RegExp(`<g data-label="${id}"[^>]*>(?:<g[^>]*>)?<text x="([-\\d.]+)" y="([-\\d.]+)"`))!; return { x: +m[1], y: +m[2] }; };
   const plainMap = draw(doc);
   const len = at(plainMap, `dist:${h1.id}`), num = at(plainMap, `num:${h1.id}`), tee1 = on({ x: 100, y: 500 });
   // (where they go: the length 11 px above its line a little past the middle, the number beside its tee)
