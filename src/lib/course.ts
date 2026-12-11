@@ -636,7 +636,8 @@ export const listsEveryTee = (doc: CourseDoc) => fullOf.has(doc);
  * keep them with `allLengths`). `pads` false: no tee pads drawn at all. */
 export const otherTeesAs = (doc: CourseDoc, layout: Layout | undefined, t: TeesShown): CourseDoc => {
   const colors = t.pads !== false && t.colors?.length ? new Set(t.colors) : null;
-  const mode = colors ? undefined : t.mode;
+  // (the tees picked, faded where they're asked to be: Choose tees with Alternates faded)
+  const mode = colors ? (t.mode === "faded" ? "faded" : undefined) : t.mode;
   const style = { ...doc.style, otherTees: mode === "faded" || mode === "hidden" ? mode : undefined, otherTeeFade: t.fade, teePads: t.pads === false ? false : undefined };
   if (mode !== "hidden" && !colors) return { ...doc, style };
   const keep = new Set(doc.holes.map(h => teeFor(doc, h.id, layout?.tee)?.id));

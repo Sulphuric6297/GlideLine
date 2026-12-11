@@ -10,7 +10,9 @@ import { changeDoc, useCourse, useEditor, getDoc } from "../state/course";
 import { byNumber, holeLabel, holeNumber } from "../lib/course";
 import { HolePanel, stepHole } from "./HolePanel";
 import { useCanopy, useRelief } from "./useRelief";
-import { moveLabel } from "./PageEditor";
+import { labelFixed, labelSizeOf, moveLabel } from "./PageEditor";
+import { leaderSvg } from "../lib/leaders";
+import { gateSymbol } from "../lib/symbols";
 import { duplicatePicked, extrasOf, movePicked, noteOf, onAskTyping, patchPicked, pickedOf, rememberBoard, removePicked, setDrawn, sizePicked, sizeWordsPicked, takeTyping, type TargetKey } from "./printouts";
 import { useToolOpen } from "./pageToolState";
 import { askOpen } from "./showSetting";
@@ -18,6 +20,8 @@ import { askOpen } from "./showSetting";
 /** A size's short name, for a phone's row over the page. */
 const SHORT: Record<string, string> = { "18x12": "18 × 12", "12x18": "12 × 18", "18x24": "18 × 24", letter: "Letter", a4: "A4", card: "4 × 6", square: "Square" };
 import { PieceToolbar, type Drawn } from "./PieceToolbar";
+import { setFrame, useFrameHole } from "./HoleFrame";
+import { frameOf } from "../lib/teeSign";
 import { fontsIn, loadFont } from "../lib/fontLoad";
 import { fitTexts } from "../lib/fitText";
 import { pieceFont } from "../lib/pieces";
@@ -53,6 +57,9 @@ const hex = (c: string) => {
 /** `compact`: a phone's layout (two rows of controls, the page fitted edge to edge, pinch to zoom);
  * `topInset` keeps the controls clear of a top bar over it. */
 /** The page being designed (`preview`: shown only, as Export shows what goes out). */
+/** A mark's leader line as it's dragged (see leaders.ts). */
+type Lead = { g: Element; orig: string; at: { x: number; y: number }; from: { x: number; y: number }; L: Parameters<typeof leaderSvg>[3] & { r: number; ts: number } };
+
 export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, preview: only = false }: { compact?: boolean; topInset?: number; bottomInset?: number; preview?: boolean }) {
   const live = useCourse(s => s.doc);
   const doc = useDeferredValue(live);
@@ -201,7 +208,22 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    let done: ReturnType<typeof setTimeout> | undefined;
     const onWheel = (e: WheelEvent) => {
+      // (the hole picture being framed: the wheel zooms the map in it, one undo step when it rests)
+      const at = framingRef.current ? frameRef.current.frameAt(e.clientX, e.clientY) : null;
+      if (at) {
+        e.preventDefault();
+        const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        const f = frameRef.current.frameNow(), z0 = f.zoom ?? 1;
+        const z = Math.min(4, Math.max(0.5, z0 * Math.exp(-step * (Math.abs(step) >= 40 ? 0.0015 : 0.006))));
+        // (about the pointer: the spot under it staying put)
+        const k = z / z0, sx = at.q.x - at.w / 2, sy = at.q.y - at.h / 2;
+        frameRef.current.reframe({ zoom: Math.abs(z - 1) < 0.01 ? 1 : z, x: (sx / at.w) * (1 - k) + k * (f.x ?? 0), y: (sy / at.h) * (1 - k) + k * (f.y ?? 0) }, false);
+        clearTimeout(done);
+        done = setTimeout(() => useCourse.getState().commit(), 400);
+        return;
+      }
       if (!pageEl.current || !(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
       const r = el.getBoundingClientRect(), pr = pageEl.current.getBoundingClientRect();
@@ -218,6 +240,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   // moves the zoomed page about (a finger scrolls it by itself)
   const pan = useRef<{ x: number; y: number; sl: number; st: number; id: number } | null>(null);
   const onBoxDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (framingRef.current && !pageEl.current?.contains(e.target as Node)) setFraming(false);
     if (e.pointerType === "touch" && useEditor.getState().designSel && !pageEl.current?.contains(e.target as Node)) { tapOut.current = { pid: e.pointerId, x: e.clientX, y: e.clientY }; return; }
     if (e.button !== 0 || e.pointerType === "touch" || !box.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -270,6 +293,28 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const setEd = useEditor(e => e.set);
   const toolOpen = useToolOpen();
   const t: TargetKey = preview === "map" ? "map" : preview === "sign" ? "sign" : preview === "page" ? "page" : "card";
+  // (a tee sign's or hole page's hole picture, sliding and zooming the map inside its frame: a
+  // drag slides it, the wheel zooms it; Done, Esc or a click off it ends it)
+  const frameHole = useFrameHole();
+  const [framing, setFraming] = useState(false);
+  const canFrame = (t === "sign" || t === "page") && designSel === "map";
+  useEffect(() => { if (!canFrame) setFraming(false); }, [canFrame]);
+  const framingRef = useRef(false);
+  framingRef.current = framing && canFrame;
+  /** The hole picture as the hole in view has it; framed again on the page, for that hole alone
+   * (a slide or zoom is the hole's own; every hole's is set in the panel). */
+  const frameNow = () => { const d = getDoc(), h = d.holes.find(x => x.id === frameHole); return frameOf(t === "sign" ? d.style.sign?.frame : d.style.holePage?.frame, t === "sign" ? h?.sign?.frame : h?.page?.frame); };
+  const reframe = (p: Parameters<typeof setFrame>[2], history = true) => setFrame(t as "sign" | "page", frameHole, p, history);
+  /** A point on the screen in a hole picture's frame: where in it (its map runs on past it, unseen). */
+  const frameAt = (x: number, y: number) => {
+    const g = svgHost.current?.querySelector<SVGGElement>('[data-el="map"] [data-frame]'), m = g?.getScreenCTM();
+    if (!g || !m) return null;
+    const [w, h] = (g.getAttribute("data-frame") ?? "0,0").split(",").map(Number), q = new DOMPoint(x, y).matrixTransform(m.inverse());
+    return q.x >= 0 && q.y >= 0 && q.x <= w && q.y <= h ? { g, m, w, h, q } : null;
+  };
+  const inFrame = (_g: SVGGElement, x: number, y: number) => !!frameAt(x, y);
+  const frameRef = useRef({ frameNow, reframe, frameAt });
+  frameRef.current = { frameNow, reframe, frameAt };
   const editing = !only && !general;
   const svgHost = useRef<HTMLDivElement>(null);
   const [selBox, setSelBox] = useState<Box | null>(null);
@@ -280,7 +325,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const [copyBoxes, setCopyBoxes] = useState<Box[]>([]);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [typing, setTyping] = useState<{ id: string; text: string; box: Box; font?: string; lines: boolean; placeholder?: string } | null>(null);
-  const drag = useRef<{ mode: "move" | "size" | "turn"; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; dx: number; dy: number; lines: { x: number[]; y: number[] } } | null>(null);
+  const drag = useRef<{ mode: "move" | "size" | "turn" | "slide"; inv?: DOMMatrix; cp?: [SVGGElement, string][]; finger?: boolean; rot0?: number; a0?: number; c?: { x: number; y: number }; rot?: number; id: string; el: SVGGElement; orig: string; cx: number; cy: number; pid: number; k: number; W: number; H: number; box: Box; nat: Box; anchor: { x: number; y: number }; corner: { x: number; y: number }; f: number; fr?: [number, number]; dx: number; dy: number; lines: { x: number[]; y: number[] }; lead?: Lead } | null>(null);
   const elOf = (id: string) =>
     svgHost.current?.querySelector(id.startsWith("label:") ? `[data-label="${CSS.escape(id.slice(6))}"]` : `[data-el="${CSS.escape(id)}"]`) as SVGGElement | null;
   /** Its other drawings (the scorecard's second card), placed and picked with it. */
@@ -291,6 +336,31 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const boxOf = (el: Element): Box => {
     const b = el.getAttribute("data-ink") ?? el.getAttribute("data-box");
     if (b) return parseBox(b);
+    // (a hole picture: its frame and what's drawn round it, its border, not the map running on
+    // past it unseen)
+    const fr = el.querySelector<SVGGElement>("[data-frame]"), m = fr?.getScreenCTM();
+    if (fr && m) {
+      const [w, h] = (fr.getAttribute("data-frame") ?? "0,0").split(",").map(Number), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
+      const xs: number[] = [], ys: number[] = [];
+      for (const [px, py] of [[0, 0], [w, 0], [0, h], [w, h]]) { const q = new DOMPoint(px, py).matrixTransform(m); xs.push(q.x); ys.push(q.y); }
+      for (const g of Array.from(el.querySelectorAll("rect,path,circle,ellipse,line,polyline,polygon,text,image,use"))) {
+        if (g.closest("[data-frame],clipPath,defs,mask")) continue;
+        const r = g.getBoundingClientRect();
+        if (r.width || r.height) { xs.push(r.left, r.right); ys.push(r.top, r.bottom); }
+      }
+      const x0 = Math.min(...xs), y0 = Math.min(...ys);
+      return { x: (x0 - host.left) / k, y: (y0 - host.top) / k, w: (Math.max(...xs) - x0) / k, h: (Math.max(...ys) - y0) / k };
+    }
+    // (a basket picked on the course map: its mark, not what it stands on, drawn to scale)
+    if (el.querySelector("[data-mount]")) {
+      const host = svgHost.current!.getBoundingClientRect(), k = kRef.current, xs: number[] = [], ys: number[] = [];
+      for (const g of Array.from(el.querySelectorAll("rect,path,circle,ellipse,line,polyline,polygon,text"))) {
+        if (g.closest("[data-mount]")) continue;
+        const r = g.getBoundingClientRect();
+        if (r.width || r.height) { xs.push(r.left, r.right); ys.push(r.top, r.bottom); }
+      }
+      if (xs.length) { const x0 = Math.min(...xs), y0 = Math.min(...ys); return { x: (x0 - host.left) / k, y: (y0 - host.top) / k, w: (Math.max(...xs) - x0) / k, h: (Math.max(...ys) - y0) / k }; }
+    }
     // (as drawn, moved and sized as it is)
     const r = el.getBoundingClientRect(), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
     return { x: (r.left - host.left) / k, y: (r.top - host.top) / k, w: r.width / k, h: r.height / k };
@@ -381,7 +451,16 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
    * one meant is the smaller, as in any design app). */
   const pieceAt = (target: EventTarget | null, cx: number, cy: number) => {
     const tag = t === "map" ? (target as Element).closest?.("[data-label]") : null;
-    if (tag) return `label:${tag.getAttribute("data-label")}`;
+    if (tag) {
+      const lid = tag.getAttribute("data-label")!;
+      // (a basket is part of its hole, as a piece of a group is in a design app: its hole first,
+      // then, with the hole picked, the basket itself)
+      if (lid.startsWith("basket:")) {
+        const h = tag.closest("[data-hole]")?.getAttribute("data-hole"), sel = useEditor.getState().designSel;
+        if (h && sel !== `hole:${h}` && sel !== `label:${lid}`) return `hole:${h}`;
+      }
+      return `label:${lid}`;
+    }
     const hole = t === "map" ? (target as Element).closest?.("[data-hole]") : null;
     if (hole) return `hole:${hole.getAttribute("data-hole")}`;
     const host = svgHost.current;
@@ -409,6 +488,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   const fillsPage = (id: string) => {
     const el = elOf(id), { W, H } = dims();
     if (!el) return false;
+    // (a tee sign's or page's hole picture: the page's map, as a tap on it always was)
+    if (el.querySelector("[data-frame]")) return true;
     const b = boxOf(el);
     return b.w * b.h > W * H * 0.5;
   };
@@ -536,6 +617,26 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const corner = (e.target as HTMLElement).closest?.("[data-corner]") as HTMLElement | null;
     const turn = !!(e.target as HTMLElement).closest?.("[data-turn-handle]");
     const finger = e.pointerType === "touch";
+    // (the hole picture being framed: a drag on it slides the map in its frame; off it, framing ends)
+    if (framingRef.current && !corner && !turn) {
+      // (a second finger while one slides: left to the page)
+      if (drag.current?.mode === "slide") return;
+      const pic = elOf("map"), g = pic?.querySelector<SVGGElement>("[data-frame]");
+      if (pic && g && inFrame(g, e.clientX, e.clientY)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const m = g.getScreenCTM(), [fw, fh] = (g.getAttribute("data-frame") ?? "1,1").split(",").map(Number);
+        const { W, H } = dims(), b = boxOf(pic);
+        drag.current = {
+          mode: "slide", inv: m?.inverse(), id: "map", el: g, orig: g.getAttribute("transform") ?? "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: m ? Math.hypot(m.a, m.b) : kRef.current, W, H, box: b, nat: { x: 0, y: 0, w: fw || 1, h: fh || 1 },
+          corner: { x: 0, y: 0 }, anchor: { x: 0, y: 0 }, f: 1, dx: 0, dy: 0, lines: { x: [], y: [] }
+        };
+        setHover(null);
+        return;
+      }
+      setFraming(false);
+    }
     let id = corner || turn || (finger && designSel && onPicked.current(e.clientX, e.clientY)) ? designSel : pieceAt(e.target, e.clientX, e.clientY);
     if (id && designSel && id !== designSel && !corner && !turn && fillsPage(id)) id = null;
     // (a finger, with something picked: a tap anywhere off it lets go, the way a design app does on
@@ -548,6 +649,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const fresh = id !== designSel;
     if (!corner && !turn && fresh && e.pointerType === "touch") { tapPick.current = { id, pid: e.pointerId, x: e.clientX, y: e.clientY }; return; }
     if (fresh) setEd({ designSel: id });
+    // (a symbol stays on what it marks: picked, sized by its corners, never dragged)
+    if (!corner && !turn && id.startsWith("label:") && labelFixed(getDoc(), id.slice(6))) { setHover(null); return; }
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -567,8 +670,10 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     }
     drag.current = {
       mode: corner ? "size" : "move", finger, id, el, orig: el.getAttribute("transform") ?? "", cx: e.clientX, cy: e.clientY, pid: e.pointerId, k: kRef.current, W, H, box: b, nat,
-      corner: { x: b.x + sx * b.w, y: b.y + sy * b.h }, anchor: { x: b.x + (1 - sx) * b.w, y: b.y + (1 - sy) * b.h }, f: 1, dx: 0, dy: 0,
-      lines: corner ? { x: [], y: [] } : linesFor(id, finger), cp: copiesOf(id).map(c => [c, c.getAttribute("transform") ?? ""])
+      corner: { x: b.x + sx * b.w, y: b.y + sy * b.h }, anchor: id.startsWith("label:") ? labelAnchor(el, b) : { x: b.x + (1 - sx) * b.w, y: b.y + (1 - sy) * b.h }, f: 1, dx: 0, dy: 0,
+      fr: id.startsWith("label:") ? (() => { const z = labelSizeOf(getDoc(), id.slice(6)).size; return [0.3 / z, 4 / z] as [number, number]; })() : [0.1, 10],
+      lines: corner ? { x: [], y: [] } : linesFor(id, finger), cp: copiesOf(id).map(c => [c, c.getAttribute("transform") ?? ""]),
+      lead: !corner && id.startsWith("label:") ? leadOf(el, id.slice(6)) : undefined
     };
     setHover(null);
   };
@@ -591,6 +696,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       return;
     }
     if (d.pid !== e.pointerId) return;
+    if (d.mode === "slide") {
+      const a = new DOMPoint(d.cx, d.cy).matrixTransform(d.inv), b = new DOMPoint(e.clientX, e.clientY).matrixTransform(d.inv);
+      d.dx = b.x - a.x;
+      d.dy = b.y - a.y;
+      d.el.setAttribute("transform", `translate(${d.dx} ${d.dy}) ${d.orig}`);
+      return;
+    }
     if (d.mode === "turn") {
       const a = Math.atan2(e.clientY - d.c!.y, e.clientX - d.c!.x);
       let r = d.rot0! + ((a - d.a0!) * 180) / Math.PI;
@@ -623,13 +735,16 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       d.dy = dy;
       d.el.setAttribute("transform", `translate(${dx} ${dy}) ${d.orig}`);
       d.cp?.forEach(([c, o]) => c.setAttribute("transform", `translate(${dx} ${dy}) ${o}`));
+      // (a mark's leader line, from where it's going back to its spot)
+      if (d.lead) d.lead.g.innerHTML = leaderSvg({ x: d.lead.from.x + dx, y: d.lead.from.y + dy }, d.lead.at, d.lead.L.r, d.lead.L, d.lead.L.ts);
       setSelBox({ ...d.box, x: d.box.x + dx, y: d.box.y + dy });
     } else {
       const A = d.anchor, C = d.corner;
       const v = { x: C.x - A.x, y: C.y - A.y }, w = { x: C.x + dx - A.x, y: C.y + dy - A.y };
-      const f = Math.max(0.1, Math.min(10, (v.x * w.x + v.y * w.y) / Math.max(1e-6, v.x * v.x + v.y * v.y)));
+      const f = Math.max(d.fr![0], Math.min(d.fr![1], (v.x * w.x + v.y * w.y) / Math.max(1e-6, v.x * v.x + v.y * v.y)));
       d.f = f;
-      d.el.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${d.orig}`);
+      if (d.id.startsWith("label:")) liveScale(d.el, f);
+      else d.el.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${d.orig}`);
       d.cp?.forEach(([c, o]) => c.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${o}`));
       setSelBox({ x: A.x + (d.box.x - A.x) * f, y: A.y + (d.box.y - A.y) * f, w: d.box.w * f, h: d.box.h * f });
     }
@@ -649,13 +764,24 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     if (!d || d.pid !== e.pointerId) return;
     drag.current = null;
     setGuides({ x: [], y: [] });
+    if (d.mode === "slide") {
+      if (d.orig) d.el.setAttribute("transform", d.orig); else d.el.removeAttribute("transform");
+      if (e.type === "pointercancel" || Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3) return;
+      const f = frameNow();
+      reframe({ x: (f.x ?? 0) + d.dx / d.nat.w, y: (f.y ?? 0) + d.dy / d.nat.h });
+      return;
+    }
     if (d.mode === "turn") {
       setTurning(null);
       if (d.orig) d.el.setAttribute("style", d.orig); else d.el.removeAttribute("style");
       if (d.rot !== d.rot0) patchPicked(t, d.id, { rot: d.rot });
       return;
     }
-    if (Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3) {
+    const still = Math.abs(e.clientX - d.cx) + Math.abs(e.clientY - d.cy) < 3;
+    // (a label sized: shown so till the page is drawn again with its new size, never back first)
+    if (d.id.startsWith("label:")) { if (still || d.mode !== "size") liveScale(d.el, null); else holdScale(d.el); }
+    if (still) {
+      if (d.lead) d.lead.g.innerHTML = d.lead.orig;
       d.el.setAttribute("transform", d.orig);
       d.cp?.forEach(([c, o]) => c.setAttribute("transform", o));
       setSelBox(d.box);
@@ -671,8 +797,14 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
   };
   /** Double-click on text: type on the page (on its drawing: not on its toolbar or a list over it). */
   const onPageDouble = (e: React.MouseEvent) => {
-    if (!editing || typing || !onDrawing(e.target)) return;
-    const id = pieceAt(e.target, e.clientX, e.clientY);
+    if (!editing || typing || (e.target as HTMLElement).closest?.("[data-page-bar],[role=dialog]")) return;
+    // (on the hole picture, whatever of the map is under the pointer there: framing it; by where
+    // the pointer is, as the press before took it to the page)
+    const fg = t === "sign" || t === "page" ? elOf("map")?.querySelector<SVGGElement>("[data-frame]") : null;
+    const under = document.elementsFromPoint(e.clientX, e.clientY).find(el => svgHost.current?.contains(el) && el !== svgHost.current) ?? e.target;
+    const id = pieceAt(under, e.clientX, e.clientY);
+    if (fg && inFrame(fg, e.clientX, e.clientY) && (id === "map" || !id || id.startsWith("hole:") || id.startsWith("label:"))) { setEd({ designSel: "map" }); setFraming(true); return; }
+    if (!onDrawing(e.target)) return;
     if (id && pickedOf(doc, t, id)?.has.text) startTyping(id);
   };
   /** Its words typed in a box over it, in the font it's drawn in. */
@@ -695,6 +827,50 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     setTyping(null);
   };
   /** The toolbar's − and +: bigger or smaller about its middle. */
+  /** A label shown `f` times its size as it's sized, as the map will draw it (null: as it is):
+   * about its own spot; a gate's posts each where they stand; a basket's mount to scale. */
+  const liveScale = (g: Element, f: number | null) => {
+    const at = g.getAttribute("data-at")?.split(" ").map(Number), gate = g.getAttribute("data-gate")?.split(" ").map(Number);
+    const mount = g.querySelector("[data-mount]"), sym = gate ? g.querySelector("[data-symbol=gate]") : null;
+    if (f === null) {
+      g.removeAttribute("transform");
+      mount?.removeAttribute("transform");
+      const o = gateWas.current.get(g);
+      if (o && sym) { sym.outerHTML = o; gateWas.current.delete(g); }
+      return;
+    }
+    if (gate && sym) {
+      if (!gateWas.current.has(g)) gateWas.current.set(g, sym.outerHTML);
+      sym.outerHTML = gateSymbol({ x: gate[0], y: gate[1] }, { x: gate[2], y: gate[3] }, gate[4], gate[5] * f);
+      return;
+    }
+    if (!at) return;
+    const T = (z: number) => `translate(${at[0]} ${at[1]}) scale(${z}) translate(${-at[0]} ${-at[1]})`;
+    g.setAttribute("transform", T(f));
+    mount?.setAttribute("transform", T(1 / f));
+  };
+  const gateWas = useRef(new WeakMap<Element, string>());
+  /** A label's own spot on the page, where it's sized about (a gate: the middle of its box). */
+  /** A mark's leader line, to draw again as it's dragged: where it is, its spot, how it's drawn. */
+  const leadOf = (el: Element, lid: string): Lead | undefined => {
+    const raw = el.getAttribute("data-lead"), an = el.getAttribute("data-anchor"), at = el.getAttribute("data-at");
+    const g = svgHost.current?.querySelector(`[data-leader="${CSS.escape(lid)}"]`);
+    if (!raw || !an || !at || !g) return undefined;
+    const [ax, ay] = an.split(" ").map(Number), [fx, fy] = at.split(" ").map(Number);
+    return { g, orig: g.innerHTML, at: { x: ax, y: ay }, from: { x: fx, y: fy }, L: JSON.parse(raw) };
+  };
+  const labelAnchor = (el: Element, b: Box) => {
+    const a = el.getAttribute("data-at")?.split(" ").map(Number), m = (el as SVGGraphicsElement).getScreenCTM?.();
+    if (!a || !m || el.hasAttribute("data-gate")) return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    const q = new DOMPoint(a[0], a[1]).matrixTransform(m), host = svgHost.current!.getBoundingClientRect(), k = kRef.current;
+    return { x: (q.x - host.left) / k, y: (q.y - host.top) / k };
+  };
+  // (a label let go of, sized: kept so until the new drawing replaces it, or a moment if it doesn't change)
+  const heldScale = useRef<Element | null>(null);
+  const holdScale = (g: Element) => {
+    heldScale.current = g;
+    setTimeout(() => { if (heldScale.current === g) { if (g.isConnected) liveScale(g, null); heldScale.current = null; } }, 700);
+  };
   const grow = (f: number) => {
     const el = designSel ? elOf(designSel) : null;
     if (!el || !designSel) return;
@@ -709,9 +885,11 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     const g = designSel ? (elOf(designSel) as SVGGElement | null) : null;
     if (!g) return;
     const s = (growing.current ??= { g, orig: g.getAttribute("transform") ?? "", box: boxOf(g) });
-    if (f === null) { s.g.setAttribute("transform", s.orig); growing.current = null; return; }
-    const A = { x: s.box.x + s.box.w / 2, y: s.box.y + s.box.h / 2 };
-    s.g.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${s.orig}`);
+    const lbl = !!designSel?.startsWith("label:");
+    if (f === null) { if (lbl) holdScale(s.g); else s.g.setAttribute("transform", s.orig); growing.current = null; return; }
+    const A = lbl ? labelAnchor(s.g, s.box) : { x: s.box.x + s.box.w / 2, y: s.box.y + s.box.h / 2 };
+    if (lbl) liveScale(s.g, f);
+    else s.g.setAttribute("transform", `translate(${A.x} ${A.y}) scale(${f}) translate(${-A.x} ${-A.y}) ${s.orig}`);
     setSelBox({ x: A.x + (s.box.x - A.x) * f, y: A.y + (s.box.y - A.y) * f, w: s.box.w * f, h: s.box.h * f });
   };
   /** A font shown on the picked piece while it's pointed at in the list (not kept). */
@@ -821,7 +999,12 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
       if ((e.key === "Enter" || e.key === " ") && tg.closest?.("button,a,[data-page-bar]")) return;
       const mod = e.ctrlKey || e.metaKey;
       let used = true;
-      if (e.key === "Escape") setEd({ designSel: null });
+      const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (e.key === "Escape") { if (framingRef.current) setFraming(false); else setEd({ designSel: null }); }
+      else if (framingRef.current && (arrow || e.key === "Delete" || e.key === "Backspace")) {
+        // (the map slid in its frame, a little or with Shift more)
+        if (arrow) { const f = frameRef.current.frameNow(), step = e.shiftKey ? 0.05 : 0.01; frameRef.current.reframe({ x: (f.x ?? 0) + arrow[0] * step, y: (f.y ?? 0) + arrow[1] * step }); }
+      }
       else if (designSel.startsWith("hole:")) {
         const d = e.key === "[" || e.key === "ArrowLeft" ? -1 : e.key === "]" || e.key === "ArrowRight" ? 1 : 0;
         if (d && !mod) stepHole(live, designSel.slice(5), d); else used = false;
@@ -834,7 +1017,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
         if (!el) return;
         const step = e.shiftKey ? 10 : 1, { W, H } = dims();
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        if (designSel.startsWith("label:")) { const g = groundShift(dx, dy); moveLabel(designSel.slice(6), g.x, g.y); }
+        if (designSel.startsWith("label:") && labelFixed(getDoc(), designSel.slice(6))) used = false;
+        else if (designSel.startsWith("label:")) { const g = groundShift(dx, dy); moveLabel(designSel.slice(6), g.x, g.y); }
         else movePicked(t, designSel, dx, dy, placedBox(el), W, H);
       } else used = false;
       if (used) {
@@ -1042,12 +1226,13 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
     holeOver && `${P} [data-hole="${holeOver}"]{filter:drop-shadow(0 0 1.5px rgba(56,189,248,.95)) drop-shadow(0 0 2.5px rgba(56,189,248,.95)) drop-shadow(0 0 8px rgba(56,189,248,.8))}`
   ].filter(Boolean).join("");
   const toolbar = editing && designSel && selBox && !typing ? (
-    <PieceToolbar t={t} id={designSel} onGrow={grow} onGrowLive={growLive} onPreviewFont={previewFont} onEditText={() => startTyping(designSel)} onDone={() => setEd({ designSel: null })} onPanel={setPanelOpen} docked={compact} drawn={drawn} />
+    <PieceToolbar t={t} id={designSel} onGrow={grow} onGrowLive={growLive} onPreviewFont={previewFont} onEditText={() => startTyping(designSel)} onDone={() => setEd({ designSel: null })} onPanel={setPanelOpen} docked={compact} drawn={drawn} framing={canFrame ? { on: framing, set: setFraming, frame: frameNow(), reframe } : undefined} />
   ) : null;
   const picked = editing && designSel ? pickedOf(live, t, designSel) : null;
   const note = editing && designSel ? noteOf(live, t, designSel) : null;
   // (a phone: what a finger does with the piece picked, as far as it goes)
-  const hint = picked ? ["Drag it to move", picked.has.size && "a corner to size it", picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
+  const still = !!designSel?.startsWith("label:") && labelFixed(live, designSel.slice(6));
+  const hint = framing && canFrame ? "Drag to pan" : picked ? [!still && "Drag it to move", picked.has.size && (still ? "Pull a corner to size it" : "a corner to size it"), picked.has.text && "tap it again to type"].filter(Boolean).join(" · ") : "";
   return (
     <div className="absolute inset-0 z-20 bg-zinc-950 flex flex-col isolate overflow-clip" style={compact && !phonePage ? { paddingTop: topInset } : undefined} data-testid="map-designer">
       <Woods inset />
@@ -1120,7 +1305,8 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
               style={{ width: page.width * k, height: page.height * k }}
               dangerouslySetInnerHTML={{ __html: held ?? html }}
             />
-            {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}${designSel ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
+            {editing && framing && canFrame && <style>{`[data-testid=design-page] [data-el="map"]{cursor:grab!important;touch-action:none}`}</style>}
+            {editing && <style>{`[data-testid=design-page] [data-label]{cursor:move}[data-testid=design-page] :is([data-label^="basket:"],[data-gate]){cursor:pointer}${designSel && !still ? `[data-testid=design-page] ${designSel.startsWith("label:") ? `[data-label="${designSel.slice(6).replace(/"/g, "")}"]` : `[data-el="${designSel.replace(/"/g, "")}"]`}{cursor:move;touch-action:none}` : ""}`}</style>}
             {editing && noLink.map((b, i) => (
               <div key={i} className="absolute pointer-events-none flex items-center justify-center" style={{ left: b.x * k, top: b.y * k, width: b.w * k, height: Math.min(b.h, b.w) * k }} data-testid="qr-no-link">
                 <span className="rounded-full bg-orange-500 text-zinc-950 text-[11px] font-bold px-2 py-0.5 shadow whitespace-nowrap">Add a link</span>
@@ -1151,7 +1337,7 @@ export function MapDesigner({ compact = false, topInset = 0, bottomInset = 0, pr
                 )}
                 {turning !== null && <div className="absolute left-1/2 -translate-x-1/2 -top-10 glass rounded-full px-2.5 py-1 text-[12px] font-semibold text-zinc-50 tabular-nums" data-testid="page-turn-angle">{turning}°</div>}
                 {/* (its corners, to size it: none on what keeps its own size) */}
-                {!designSel.startsWith("label:") && !typing && picked?.has.size !== false && ["0,0", "1,0", "0,1", "1,1"].map(c => {
+                {!typing && picked?.has.size !== false && ["0,0", "1,0", "0,1", "1,1"].map(c => {
                   const [cx, cy] = c.split(",").map(Number);
                   return <div key={c} data-corner={c} data-testid="page-corner" className="absolute w-3 h-3 touch:w-[18px] touch:h-[18px] bg-white border-2 border-orange-500 rounded-full pointer-events-auto" style={{ left: `calc(${cx * 100}% - ${compact ? 9 : 6}px)`, top: `calc(${cy * 100}% - ${compact ? 9 : 6}px)`, cursor: cx === cy ? "nwse-resize" : "nesw-resize", touchAction: "none" }} />;
                 })}

@@ -80,6 +80,18 @@ export interface BasketItem extends BaseItem {
 }
 
 /** A mandatory: the disc must pass on this side of it (an arrow sign on a post or a tree). */
+/** A leader line's settings (unset: the default). */
+export interface Leader {
+  show?: boolean;
+  line?: "dotted" | "dashed" | "solid";
+  shape?: "straight" | "curved" | "elbow";
+  end?: "none" | "circle" | "arrow";
+  /** "": the labels' ink (a mark's own, over every one's color). */
+  color?: string;
+  width?: number;
+  opacity?: number;
+}
+
 export interface MandoItem extends BaseItem {
   type: "mando";
   holeId?: string;
@@ -499,7 +511,7 @@ export interface Hole {
   /** This hole's own tee sign settings (over the course's). */
   sign?: SignSettings;
   /** This hole's own hole page pieces (over the course's). */
-  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style">;
+  page?: { layout?: Record<string, PiecePlace>; otherTees?: OtherTees; teeFade?: number; teePads?: boolean; teeColors?: TeeLevel[]; allLengths?: boolean; lines?: LineSettings } & Pick<HolePageSettings, "others" | "fade" | "show" | "basketMark" | "basketSize" | "style" | "frame">;
   /** Shown name, e.g. "The Gauntlet" (optional). */
   name?: string;
   /** Par set by hand; unset: worked out from the hole's length, elevation and shape. */
@@ -706,9 +718,24 @@ export interface HolePageSettings {
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;
+  /** How the hole sits in its picture: what it fits, zoom, slide and turn (unset: fits every tee drawn, throw up). */
+  frame?: MapFrame;
   layout?: Record<string, PiecePlace>;
   extras?: PrintExtra[];
 }
+/** How a printout's hole picture is framed, each unset as it starts. */
+export type MapFrame = {
+  /** What the picture fits: every tee drawn (unset) or the layout's own tee alone (the alternates may run off its edge). */
+  fit?: "all" | "tee";
+  /** Zoom over the fit (1: fits; 2: twice as close). */
+  zoom?: number;
+  /** Slid across and up or down, as parts of the picture's width and height (right and down positive). */
+  x?: number;
+  y?: number;
+  /** "throw": the throw goes up (unset); "north": north up; then turned this many degrees more. */
+  up?: "throw" | "north";
+  turn?: number;
+};
 /** The tees a layout doesn't play, on a printout: as clear as its own, faded, or left out. */
 export type OtherTees = "shown" | "faded" | "hidden";
 /** A printout's own map style: each field set here over the course map's (null: left unset there). */
@@ -741,6 +768,8 @@ export interface SignSettings {
   /** How its maps draw the baskets: their mark and size (unset: the course map's). */
   basketMark?: BasketMark;
   basketSize?: number;
+  /** How the hole sits in its picture: what it fits, zoom, slide and turn (unset: fits every tee drawn, throw up). */
+  frame?: MapFrame;
   /** Parts shown or left out (unset: as by default). */
   show?: Partial<Record<SignPart, boolean>>;
   /** What fills a wide sign's spot under the notes (unset: the course map). */
@@ -902,8 +931,16 @@ export interface MapStyle {
   /** Labels on the course map dragged on the Design page ("num:HOLE", "dist:HOLE", "name:ITEM",
    * "tag:ITEM", "text:ITEM"): moved by (dx, dy) feet on the ground, or hidden. `placed`: moved
    * from where the label goes by itself now, clear of the lines and pads (unset: from where it
-   * went before labels kept clear, so a label dragged then stays where it was put). */
-  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean }>;
+   * went before labels kept clear, so a label dragged then stays where it was put). `size`: its
+   * own size, times its kind's (sizes). Symbols ("am:ITEM", "mando:ITEM", "dz:ITEM") move too,
+   * a leader line back to what they mark (`leader`: its own settings, over leaders); a basket
+   * ("basket:ITEM") and a gate are sized or hidden, never moved off what they mark. */
+  labelAt?: Record<string, { dx: number; dy: number; hidden?: boolean; placed?: boolean; size?: number; leader?: Leader }>;
+  /** Leader lines from moved marks to the spots they mark, on the course map. */
+  leaders?: Leader;
+  /** How big each kind of label or symbol is on the course map, times as it starts ("num",
+   * "dist", "name", "tag", "walk", "text", "mando", "dz", "am:KIND"; baskets: basketSize). */
+  sizes?: Record<string, number>;
   /** How wide every walk to the next tee is, ft (a hole's own walk width wins; unset: 6). */
   walkWidth?: number;
   /** How tee signs look (a hole's own settings go over these). */

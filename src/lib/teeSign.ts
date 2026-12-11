@@ -5,7 +5,7 @@ import { fitAttr, capAttr, midAttr } from "./fitText";
 import { inkThatReads } from "./symbols";
 import { AREA_KINDS, CIRCLE_ONE_FT, FIELD_KINDS, FT_PER_M, LINE_KINDS, TEE_LEVELS } from "../constants";
 import { fieldKindOf } from "./fields";
-import type { AreaItem, BasketItem, BasketMark, CourseDoc, CourseItem, LineItem, MapStyle, OwnStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
+import type { AreaItem, BasketItem, BasketMark, CourseDoc, CourseItem, LineItem, MapFrame, MapStyle, OwnStyle, P, SignLook, SignPart, SignSpot, TeeLevel, Units } from "../types";
 import { renderFieldGuide, renderOpenView, renderTrailhead } from "./signLooks";
 import { activeLayout, otherTeesAs, lengthsFrom, TEE_FADE, withLines, belongsTo, fairwayOutline, holeBaskets, holeTees, linePath, obFor, obPieces, throwLine, taglineOf, titleFontOf } from "./course";
 import { boundsOf, dist, distanceToPath, pathLength, pointAlong, pointInPolygon, rotatePoint, smoothPath } from "./geom";
@@ -159,6 +159,24 @@ export const SIGN_PARTS: { id: SignPart; label: string }[] = [
   { id: "legend", label: "Legend" }
 ];
 
+/** A printout's hole picture framing: each of the hole's own over every one's. */
+export const frameOf = (g?: MapFrame, h?: MapFrame): MapFrame => {
+  const out: MapFrame = { ...g };
+  for (const [k, v] of Object.entries(h ?? {})) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  return out;
+};
+/** Whether a framing is the one it starts with. */
+export const framed = (f: MapFrame) => Object.values(f).some(v => v !== undefined);
+/** The view a hole picture is drawn with: the points fitted in the box (`pad` feet round them), the
+ * throw up (or north up) and turned, then zoomed and slid as the framing says. */
+export const frameView = (pts: P[], throwTurn: number, box: { w: number; h: number }, pad: number, f: MapFrame): MapView => {
+  const rotation = (f.up === "north" ? 0 : throwTurn) + (f.turn ?? 0);
+  const rb = boundsOf(pts.map(p => rotatePoint(p, -rotation)));
+  const scale = Math.min(box.w / (rb.maxX - rb.minX + pad * 2), box.h / (rb.maxY - rb.minY + pad * 2)) * (f.zoom ?? 1);
+  const c = rotatePoint({ x: (rb.minX + rb.maxX) / 2 - ((f.x ?? 0) * box.w) / scale, y: (rb.minY + rb.maxY) / 2 - ((f.y ?? 0) * box.h) / scale }, rotation);
+  return { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
+};
+
 /** A hole's tee sign settings: its own over the course's, over the defaults. */
 export const signOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string) => {
   const g = doc.style.sign ?? {}, h = doc.holes.find(x => x.id === holeId)?.sign ?? {};
@@ -180,6 +198,8 @@ export const signOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: string) 
     basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1,
     /** Its own map style: the hole's over every sign's, over the course map's. */
     style: (g.style || h.style ? { ...g.style, ...h.style } : undefined) as OwnStyle | undefined,
+    /** How the hole sits in its picture: the hole's own over every sign's. */
+    frame: frameOf(g.frame, h.frame),
     show,
     // (the small course map is gone from signs, too rough to be of use: the green in its place)
     spot: (() => { const s = h.spot ?? g.spot ?? ((h.show?.courseMap ?? g.show?.courseMap) === false ? "none" : "green"); return (s === "courseMap" ? "green" : s) as SignSpot; })(),
@@ -226,7 +246,7 @@ export const signMapDoc = (doc: CourseDoc, holeId: string): CourseDoc => {
 };
 /** What a printout's hole map shows: the other holes (faded, left out or as clear as its own), the
  * throw lines, putting circle and distances. */
-export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean; basketMark: BasketMark; basketSize: number; style?: OwnStyle };
+export type PrintMap = { others: "faded" | "hidden" | "shown"; fade: number; throwLines: boolean; circle: boolean; distances: boolean; basketMark: BasketMark; basketSize: number; style?: OwnStyle; frame?: MapFrame };
 /** The course as a printout's hole map draws it: its other holes left out where it says so. */
 export const printMapDoc = (doc: CourseDoc, holeId: string, m: PrintMap): CourseDoc => {
   const style = { ...withOwnStyle(doc.style, m.style), throwLines: m.throwLines, circle: m.circle, distances: m.distances, basketMark: m.basketMark, basketSize: m.basketSize === 1 ? undefined : m.basketSize };
@@ -319,21 +339,18 @@ export const renderTeeSign = (doc: CourseDoc, holeId: string, size: SignSize, op
   const box = { x: m, y: header.h + m * 0.7, w: W - 2 * m, h: H - header.h - m * 0.7 - footerH };
   const line = st.line.length >= 2 ? st.line : [{ x: hole.doglegs[0]?.x ?? 0, y: 0 }, { x: 0, y: 1 }];
   const a = Math.atan2(line[line.length - 1].y - line[0].y, line[line.length - 1].x - line[0].x) * 180 / Math.PI;
-  const rotation = a + 90;
-  const pts: P[] = [...fairwayOutline(hole, smoothPath(line, 8), 30, 8), ...tees, ...holeBaskets(doc, holeId).map(b => ({ x: b.x + CIRCLE_ONE_FT, y: b.y })), ...holeBaskets(doc, holeId).map(b => ({ x: b.x - CIRCLE_ONE_FT, y: b.y - CIRCLE_ONE_FT }))];
+  // (fitted round every tee drawn, or the layout's own alone; then zoomed, slid and turned as asked)
+  const frame = sign.frame;
+  const pts: P[] = [...fairwayOutline(hole, smoothPath(line, 8), 30, 8), ...(frame.fit === "tee" && mainTee ? [mainTee] : tees), ...holeBaskets(doc, holeId).map(b => ({ x: b.x + CIRCLE_ONE_FT, y: b.y })), ...holeBaskets(doc, holeId).map(b => ({ x: b.x - CIRCLE_ONE_FT, y: b.y - CIRCLE_ONE_FT }))];
   doc.items.forEach(i => { if ((i.type === "mando" || i.type === "dropzone") && i.holeId === holeId) pts.push(i); });
-  const rot = pts.map(p => rotatePoint(p, -rotation));
-  const rb = boundsOf(rot);
-  const pad = 40;
-  const scale = Math.min(box.w / (rb.maxX - rb.minX + pad * 2), box.h / (rb.maxY - rb.minY + pad * 2));
-  const c = rotatePoint({ x: (rb.minX + rb.maxX) / 2, y: (rb.minY + rb.maxY) / 2 }, rotation);
-  const view: MapView = { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
+  const view = frameView(pts, a + 90, box, 40, frame);
+  const { rotation, scale } = view;
   const md = signMapDoc(doc, holeId);
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, layout));
   const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: hillsOf(md, doc, opts.hillshade), focusHole: holeId, fade: sign.others === "shown" ? 1 : sign.fade, textScale: ts * 0.75, fontFamily: st0.font, canopy: opts.canopy, ownHoles: "lines" }, `ts${st.label}`);
   at = parts.length;
   parts.push(`<clipPath id="sign-clip"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(8 * ts)}"/></clipPath>`);
-  parts.push(`<g clip-path="url(#sign-clip)"><g transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`);
+  parts.push(`<g clip-path="url(#sign-clip)"><g data-frame="${n(box.w)},${n(box.h)}" transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`);
   parts.push(`<rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" rx="${n(8 * ts)}" fill="none" stroke="${dark}" stroke-width="${n(2 * ts)}"/>`);
   P.group(parts, at, "map");
   // North, scale
@@ -529,18 +546,18 @@ export const holeMap = (doc: CourseDoc, holeId: string, box: { w: number; h: num
   const tees = holeTees(doc, holeId);
   const line = st.line.length >= 2 ? st.line : [{ x: 0, y: 1 }, { x: 0, y: 0 }];
   const a = (Math.atan2(line[line.length - 1].y - line[0].y, line[line.length - 1].x - line[0].x) * 180) / Math.PI;
-  const rotation = a + 90;
-  const pts: P[] = [...fairwayOutline(hole, smoothPath(line, 8), 40, 8), ...tees];
-  holeBaskets(doc, holeId).forEach(b => pts.push({ x: b.x + CIRCLE_ONE_FT * 1.5, y: b.y + CIRCLE_ONE_FT * 1.5 }, { x: b.x - CIRCLE_ONE_FT * 1.5, y: b.y - CIRCLE_ONE_FT * 1.5 }));
-  doc.items.forEach(i => { if ((i.type === "mando" || i.type === "dropzone") && i.holeId === holeId) pts.push(i); });
-  const rb = boundsOf(pts.map(p => rotatePoint(p, -rotation)));
-  const scale = Math.min(box.w / (rb.maxX - rb.minX + 60), box.h / (rb.maxY - rb.minY + 60));
-  const c = rotatePoint({ x: (rb.minX + rb.maxX) / 2, y: (rb.minY + rb.maxY) / 2 }, rotation);
-  const view: MapView = { cx: c.x, cy: c.y, rotation, scale, width: box.w, height: box.h };
   // On a sign: as its settings say (the other holes faded, left out or shown; the line, circle and
   // distance); else the hole's own line shows, faintly, even when the course map leaves lines out
   // (a hole page: as its own settings say)
   const sign = asSign === true ? signOf(doc, holeId) : null, page = typeof asSign === "object" ? asSign : null;
+  // (fitted round every tee drawn, or the layout's own alone; then zoomed, slid and turned as asked)
+  const frame = sign?.frame ?? page?.frame ?? {};
+  const mainTee = tees.find(t => t.id === st.teeId) ?? tees[0];
+  const pts: P[] = [...fairwayOutline(hole, smoothPath(line, 8), 40, 8), ...(frame.fit === "tee" && mainTee ? [mainTee] : tees)];
+  holeBaskets(doc, holeId).forEach(b => pts.push({ x: b.x + CIRCLE_ONE_FT * 1.5, y: b.y + CIRCLE_ONE_FT * 1.5 }, { x: b.x - CIRCLE_ONE_FT * 1.5, y: b.y - CIRCLE_ONE_FT * 1.5 }));
+  doc.items.forEach(i => { if ((i.type === "mando" || i.type === "dropzone") && i.holeId === holeId) pts.push(i); });
+  const view = frameView(pts, a + 90, box, 30, frame);
+  const { rotation, scale } = view;
   const md = sign ? signMapDoc(doc, holeId) : page ? printMapDoc(doc, holeId, page) : { ...doc, style: { ...doc.style, throwLines: true, circle: doc.style.circle } };
   const mapStats = md.holes.length === doc.holes.length ? stats : md.holes.map(h => holeStats(md, h, activeLayout(doc)));
   const map = renderMapLayers(md, view, { stats: mapStats, contours: opts.contours, hillshade: hillsOf(md, doc, opts.hillshade), focusHole: holeId, fade: sign ? (sign.others === "shown" ? 1 : sign.fade) : page ? (page.others === "shown" ? 1 : page.fade) : undefined, textScale: ts, fontFamily: doc.style.font, canopy: opts.canopy, ownHoles: "lines" }, uid);
@@ -638,7 +655,7 @@ const renderWideSign = (doc: CourseDoc, holeId: string, size: SignSize, opts: Si
   // The map, with the elevation strip along its bottom
   at = parts.length;
   parts.push(`<clipPath id="wide-map"><rect x="${n(mapBox.x)}" y="0" width="${n(mapBox.w)}" height="${n(H)}"/></clipPath>`);
-  parts.push(`<g clip-path="url(#wide-map)"><g transform="translate(${n(mapBox.x)} 0)">${map.svg}</g></g>`);
+  parts.push(`<g clip-path="url(#wide-map)"><g data-frame="${n(mapBox.w)},${n(mapBox.h)}" transform="translate(${n(mapBox.x)} 0)">${map.svg}</g></g>`);
   P.group(parts, at, "map");
   const stripH = 30 * u;
   at = parts.length;

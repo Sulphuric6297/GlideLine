@@ -1,9 +1,10 @@
 // The Design step's controls: how the printed map looks (its style, colors, title block, what shows).
-import { ArrowRight, Ban, FileText, Hash, ListTree, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
+import { ArrowRight, Ban, FileText, Hash, ListTree, MapPin, Palette, PenLine, Plus, RotateCcw, Target, Type, type LucideIcon } from "lucide-react";
 import { ApplyToHoles } from "./ApplyToHoles";
 import { bestRotation } from "../lib/mapSvg";
 import { BasketPick } from "./BasketPick";
 import { PrintLook } from "./PrintLook";
+import { HoleFrame } from "./HoleFrame";
 import { CARD_DEFAULTS, SIGN_LOOKS, SIGN_PARTS, SIGN_SPOTS, isSheet, signOf } from "../lib/teeSign";
 import { changeDoc, useCourse, useEditor } from "../state/course";
 import { toast } from "../state/toast";
@@ -24,6 +25,8 @@ import { FontPicker } from "./FontPicker";
 import { ColorInput } from "./ColorSwatches";
 import { SHOW_EVENT } from "./showSetting";
 import { fontsIn } from "../lib/fontLoad";
+import { leaderDiff, leaderOf } from "../lib/leaders";
+import { LeaderControls } from "./LeaderControls";
 
 export const setStyle = (patch: Partial<MapStyle>, history = true) => {
   // View only: the look changes on this screen (sun, landscape…), never saved
@@ -183,7 +186,7 @@ function TeeSignSettings() {
   // (Reset: the look and these settings back as they start; what was added to the signs, and
   // where their pieces were put, stay; a layout goes with a look, so a look put back starts it over)
   const sg = doc.style.sign;
-  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined);
+  const resetting = !!sg && (sg.style !== undefined || sg.basketMark !== undefined || sg.basketSize !== undefined || sg.look !== undefined || sg.others !== undefined || sg.fade !== undefined || sg.show !== undefined || sg.spot !== undefined || sg.otherTees !== undefined || sg.teeFade !== undefined || sg.teePads !== undefined || sg.teeColors !== undefined || sg.allLengths !== undefined || sg.lines !== undefined || sg.frame !== undefined);
   const reset = forHole
     ? null
     : <button className="text-xs text-orange-300 hover:text-orange-200 flex items-center gap-1 disabled:opacity-40" disabled={!resetting} onClick={() => setStyle({ sign: sg && (sg.extras || sg.layout) ? { extras: sg.extras, layout: sg.look ? undefined : sg.layout } : undefined })} data-testid="sign-reset"><RotateCcw size={12} /> Reset</button>;
@@ -256,7 +259,7 @@ export function PrintLines({ t, lines, own, back, throwLines, onLines }: { t: "s
 
 /** The course map's tools: one row, one part of its panel open at a time (as a phone has them). */
 const MAP_TOOLS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "map-style", label: "Style", icon: Palette }, { id: "drawn-on-map", label: "Lines", icon: PenLine }, { id: "fold-title", label: "Lettering", icon: Type },
+  { id: "map-style", label: "Style", icon: Palette }, { id: "drawn-on-map", label: "Lines", icon: PenLine }, { id: "amenity-marks", label: "Marks", icon: MapPin }, { id: "fold-title", label: "Lettering", icon: Type },
   { id: "fold-paper", label: "Paper", icon: FileText }, { id: "print-add", label: "Add", icon: Plus }, { id: "print-layers", label: "Layers", icon: ListTree }
 ];
 /** Which of the course map's tools is open (the whole panel's: none while a phone opens one). */
@@ -301,7 +304,7 @@ const ToolTitle = ({ help }: { help?: string }) => {
   if (!t) return null;
   return <h3 className="px-4 pt-3 -mb-2 text-xs font-semibold text-zinc-400 flex items-center gap-1.5">{t.label}{help && <HelpLink topic={help} label={t.label} />}</h3>;
 };
-const TOOL_HELP: Record<string, string> = { "map-style": "map-style", "drawn-on-map": "drawn-on-map", "fold-title": "lettering", "fold-paper": "paper", "print-add": "printout-editing", "print-layers": "printout-editing" };
+const TOOL_HELP: Record<string, string> = { "map-style": "map-style", "drawn-on-map": "drawn-on-map", "amenity-marks": "amenities", "fold-title": "lettering", "fold-paper": "paper", "print-add": "printout-editing", "print-layers": "printout-editing" };
 
 export function DesignPanel() {
   const doc = useCourse(s => s.doc);
@@ -334,6 +337,9 @@ export function DesignPanel() {
         <Segmented label="Amenity marks" value={s.amenityMarks ?? "comforts"} onChange={v => setStyle({ amenityMarks: v === "comforts" ? undefined : v })}
           options={[{ value: "essentials", label: "Essentials" }, { value: "comforts", label: "+ Comforts" }, { value: "all", label: "Everything" }]} />
         <p className="text-[11.5px] text-zinc-400 mt-1.5 leading-snug">{s.amenityMarks === "essentials" ? "Parking, restrooms, water, the map board and the practice basket." : s.amenityMarks === "all" ? "A sign for every amenity, poles and lights too." : "Essentials, and benches, tables and trash cans near the holes, where there's room."} Poles, lights and gates are drawn as what they are.</p>
+        <div className="mt-3 pt-3 border-t border-white/10">
+          <LeaderControls toggle="Leader lines" value={leaderOf(s.leaders)} onChange={(v, live) => setStyle({ leaders: leaderDiff({ ...s.leaders, ...v }) }, !live)} onDone={() => useCourse.getState().commit()} testid="map-leaders" />
+        </div>
       </Section>
       {/* (the course name's font is on the General tab: it goes on every printout) */}
       <Fold title={<span className="flex items-center gap-1.5">Lettering <HelpLink topic="lettering" label="Lettering" /></span>} testid="fold-title">
@@ -351,7 +357,7 @@ export function DesignPanel() {
           <Segmented label="Orientation" value={s.orientation} onChange={v => setStyle({ orientation: v })} options={[{ value: "auto", label: "Auto" }, { value: "landscape", label: "Landscape" }, { value: "portrait", label: "Portrait" }]} />
         </Field>
         <div className="mt-1">
-          <Slider label="Turn the map" min={-180} max={180} value={s.rotation} onChange={v => setStyle({ rotation: v }, false)} onDone={done} format={v => (v === 0 ? "North up" : `${v}°`)} />
+          <Slider label="Rotation" min={-180} max={180} value={s.rotation} onChange={v => setStyle({ rotation: v }, false)} onDone={done} format={v => (v === 0 ? "North up" : `${v}°`)} />
           <div className="flex gap-1.5 -mt-1">
             <Button small onClick={() => setStyle({ rotation: bestRotation(doc) })} testid="best-rotation">Turn to fill the page</Button>
             {s.rotation !== 0 && <Button small onClick={() => setStyle({ rotation: 0 })}>North up</Button>}
@@ -421,8 +427,8 @@ export function DesignPanel() {
         </>
       )}
       {tab === "map" && (sel?.startsWith("hole:") && whole ? <HolePanel holeId={sel.slice(5)} /> : whole ? <MapTools><ToolTitleFor />{mapPanel}</MapTools> : mapPanel)}
-      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
-      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "sign" && <PrintPanel t="sign" top={<><TeeSignSettings /><HoleFrame t="sign" /><PrintLook t="sign" /></>}>{toGeneral}</PrintPanel>}
+      {tab === "page" && <PrintPanel t="page" top={<><HolePageLook /><HoleFrame t="page" /><PrintLook t="page" /></>}>{toGeneral}</PrintPanel>}
       {tab === "scorecard" && <PrintPanel t="card" top={<ScorecardSettings />}>{toGeneral}</PrintPanel>}
       <WholePanelOnly>
         <div className="px-4 py-3">

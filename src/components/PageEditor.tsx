@@ -2,10 +2,11 @@
 // legend, the north arrow, the scale bar, the credits, and text and pictures put on it), and how
 // each is moved, sized, colored or hidden. The editor shared by every printout (printouts.ts)
 // works the course map through these.
-import { generateId } from "../constants";
+import { AMENITY_KINDS, generateId } from "../constants";
 import { PAPER } from "../lib/mapSvg";
 import { changeDoc, getDoc, useEditor } from "../state/course";
-import type { CourseDoc, MapStyle, PageElementId, PageElementStyle, PageImage, PageText } from "../types";
+import type { AmenityKind, CourseDoc, Leader, MapStyle, PageElementId, PageElementStyle, PageImage, PageText } from "../types";
+import { leaderDiff, leaderKind, leaderOf } from "../lib/leaders";
 
 const BUILT_IN: { id: PageElementId; label: string }[] = [
   { id: "title", label: "Title" },
@@ -48,19 +49,104 @@ export const elementLabel = (doc: CourseDoc, sel: string) => {
   if (!e) return "";
   if (e.kind === "text") return e.text.text.trim().split("\n")[0].slice(0, 28) || "Text";
   if (e.kind === "image") return "Picture";
-  if (e.kind === "label") return LABEL_KINDS[e.id.split(":")[0]] ?? "Label";
+  if (e.kind === "label") { const k = labelKind(doc, e.id); return k.startsWith("am:") ? AMENITY_KINDS[k.slice(3) as AmenityKind]?.label ?? "Mark" : LABEL_KINDS[k] ?? "Label"; }
   return e.label;
 };
 
-const LABEL_KINDS: Record<string, string> = { num: "Hole number", dist: "Distance", name: "Name", tag: "OB tag", text: "Text label", walk: "Walk to the next tee" };
+const LABEL_KINDS: Record<string, string> = { num: "Hole number", dist: "Distance", name: "Name", tag: "Area tag", text: "Text label", walk: "Next-tee tag", mando: "Mando", dz: "Drop zone", basket: "Basket" };
+/** Every one of a kind, for Apply to all. */
+const ALL_OF: Record<string, string> = { num: "hole numbers", dist: "distances", name: "names", tag: "area tags", text: "text labels", walk: "next-tee tags", mando: "mandos", dz: "drop zones", basket: "baskets" };
+const ALL_AMENITIES: Partial<Record<AmenityKind, string>> = {
+  bench: "benches", trash: "trash cans", sign: "tee signs", kiosk: "map boards", restroom: "restrooms", parking: "parking signs", water: "drinking water marks",
+  practice: "practice baskets", shelter: "shelters", bridge: "bridges", firstaid: "first aid marks", picnic: "picnic tables", here: "\"You are here\" marks", grill: "grills",
+  fitness: "fitness stations", flagpole: "flagpoles", light: "light poles", pole: "utility poles", bikerack: "bike racks", fountain: "fountains", gate: "gates"
+};
+/** Symbols that stay on what they mark (sized or hidden, never moved off it): a basket, where its
+ * throw line ends, and a gate, between its posts. */
+export const labelFixed = (doc: CourseDoc, id: string) => {
+  const k = id.slice(0, id.indexOf(":"));
+  if (k === "basket") return true;
+  if (k !== "mando") return false;
+  const m = doc.items.find(i => i.id === id.slice(6));
+  return m?.type === "mando" && !!m.pairId && doc.items.some(i => i.id === m.pairId);
+};
+/** A mark of one spot, with a leader line back to it once it's moved off. */
+export const labelLeads = (doc: CourseDoc, id: string) => leaderKind(id) && !labelFixed(doc, id);
+/** What kind a label or symbol is, for its kind's size: the start of its id (an amenity's: by what it is). */
+export const labelKind = (doc: CourseDoc, id: string) => {
+  const k = id.slice(0, id.indexOf(":"));
+  if (k !== "am") return k;
+  const it = doc.items.find(i => i.id === id.slice(3));
+  return it?.type === "amenity" ? `am:${it.kind}` : "am";
+};
+/** Every one of its kind, said (Apply to all hole numbers). */
+export const labelKindAll = (doc: CourseDoc, id: string) => { const k = labelKind(doc, id); return k.startsWith("am:") ? ALL_AMENITIES[k.slice(3) as AmenityKind] ?? "marks like it" : ALL_OF[k] ?? "labels like it"; };
+const kindSize = (s: MapStyle, kind: string) => (kind === "basket" ? s.basketSize ?? 1 : s.sizes?.[kind] ?? 1);
+/** Its own size, its kind's, and the two together (as it prints). */
+export const labelSizeOf = (doc: CourseDoc, id: string) => {
+  const own = doc.style.labelAt?.[id]?.size ?? 1, kind = kindSize(doc.style, labelKind(doc, id));
+  return { own, kind, size: own * kind };
+};
+type LabelAt = NonNullable<MapStyle["labelAt"]>[string];
+/** Nothing of its own left: none kept. */
+const emptyAt = (o: LabelAt) => !o.dx && !o.dy && !o.hidden && !o.placed && o.size === undefined && !o.leader;
 
-/** A label on the map moved by (dx, dy) feet on the ground, hidden, or put back (null). */
-export const patchLabel = (id: string, patch: { dx?: number; dy?: number; hidden?: boolean; placed?: boolean } | null) =>
+/** A label on the map moved by (dx, dy) feet on the ground, hidden, sized, or put back (null). */
+export const patchLabel = (id: string, patch: { dx?: number; dy?: number; hidden?: boolean; placed?: boolean; size?: number; leader?: Leader } | null) =>
   style(s => {
     const all = { ...s.labelAt };
     if (patch === null) delete all[id];
-    else all[id] = { ...(all[id] ?? { dx: 0, dy: 0 }), ...patch };
+    else {
+      const o = { ...(all[id] ?? { dx: 0, dy: 0 }), ...patch };
+      if (o.size === undefined) delete o.size;
+      if (emptyAt(o)) delete all[id]; else all[id] = o;
+    }
     return { labelAt: Object.keys(all).length ? all : undefined };
+  });
+/** A label or symbol sized `f` times, about its middle: its own size, over its kind's. */
+export const sizeLabel = (id: string, f: number) => {
+  const z = labelSizeOf(getDoc(), id), to = Math.max(0.3, Math.min(4, z.size * f)), own = Math.round((to / z.kind) * 1000) / 1000;
+  patchLabel(id, { size: Math.abs(own - 1) < 0.005 ? undefined : own });
+};
+/** Apply to all: every one of its kind at its size (theirs of their own let go). Baskets: Basket size. */
+/** A mark's own leader line changed (what's the map's: not kept as its own). */
+export const setLeader = (id: string, patch: Leader, history = true) =>
+  style(s => {
+    const all = { ...s.labelAt }, o = { ...(all[id] ?? { dx: 0, dy: 0 }) }, map = leaderOf(s.leaders);
+    const l: Leader = { ...o.leader, ...patch };
+    // (its color "": the labels' ink, wherever every one's has a color)
+    for (const k of Object.keys(l) as (keyof Leader)[]) if (l[k] === undefined || l[k] === map[k] || (k === "color" && l[k] === "" && !map.color)) delete l[k];
+    if (Object.keys(l).length) o.leader = l; else delete o.leader;
+    if (emptyAt(o)) delete all[id]; else all[id] = o;
+    return { labelAt: Object.keys(all).length ? all : undefined };
+  }, history);
+/** Every leader line as this one is: the map's, none of their own. */
+export const leaderAll = (id: string) =>
+  style(s => {
+    const like = leaderOf(s.leaders, s.labelAt?.[id]?.leader), all = { ...s.labelAt };
+    for (const [k, v] of Object.entries(all)) if (v.leader) { const o = { ...v }; delete o.leader; if (emptyAt(o)) delete all[k]; else all[k] = o; }
+    return { labelAt: Object.keys(all).length ? all : undefined, leaders: leaderDiff(like) };
+  });
+export const sizeAllLike = (id: string) =>
+  style(s => {
+    const doc = getDoc(), kind = labelKind(doc, id), z = Math.round(labelSizeOf(doc, id).size * 1000) / 1000;
+    const all = { ...s.labelAt };
+    for (const [k, v] of Object.entries(all)) {
+      if (v.size === undefined || labelKind(doc, k) !== kind) continue;
+      const o = { ...v };
+      delete o.size;
+      if (emptyAt(o)) delete all[k]; else all[k] = o;
+    }
+    // (baskets: the map's Basket size, as far as it goes; past that, this one keeps the rest as its own)
+    if (kind === "basket") {
+      const b = Math.max(0.5, Math.min(4, z));
+      if (Math.abs(b - z) > 0.005) all[id] = { ...(all[id] ?? { dx: 0, dy: 0 }), size: Math.round((z / b) * 1000) / 1000 };
+      return { labelAt: Object.keys(all).length ? all : undefined, basketSize: Math.abs(b - 1) < 0.005 ? undefined : b };
+    }
+    const labelAt = Object.keys(all).length ? all : undefined;
+    const sizes = { ...s.sizes, [kind]: z };
+    if (Math.abs(z - 1) < 0.005) delete sizes[kind];
+    return { labelAt, sizes: Object.keys(sizes).length ? sizes : undefined };
   });
 export const moveLabel = (id: string, dx: number, dy: number) => {
   const o = getDoc().style.labelAt?.[id];
@@ -146,7 +232,8 @@ export const moveDesignEl = (sel: string, at: { x: number; y: number }, dx: numb
 export const sizeDesignEl = (sel: string, f: number, to: { x: number; y: number }) => {
   const doc = getDoc();
   const e = elementOf(doc, sel);
-  if (!e || e.kind === "label") return;
+  if (!e) return;
+  if (e.kind === "label") return sizeLabel(e.id, f);
   const r = (v: number) => Math.round(v * 10000) / 10000;
   if (e.kind === "text") return patchText(e.text.id, { size: Math.round(Math.max(4, Math.min(400, e.text.size * f)) * 10) / 10, x: r(to.x), y: r(to.y) });
   if (e.kind === "image") return patchImage(e.image.id, { w: r(Math.max(0.02, Math.min(1.5, e.image.w * f))), x: r(to.x), y: r(to.y) });

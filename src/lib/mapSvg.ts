@@ -17,6 +17,7 @@ import { teeFor, mapLayoutOf, otherTeesAs, lengthsFrom, listsEveryTee, TEE_FADE,
 import { boundsOf, densify, dist, nearestOnSegment, offsetPath, pathLength, pointAlong, pointInPolygon, polygonArea, rectCorners, rotatePoint, smoothPath, subPath } from "./geom";
 import { courseTotals, holeStats, isOb, isOutOfPlay, playsOf, type HoleStats } from "./holeStats";
 import { forestCanvas, forestCanvasAsync, letGoOf, paintedFrom, paintedLine, paintsAgain, paintsFromPhoto, treesOverOf, type CanopyGrid } from "./forest";
+import { leaderOf, leaderSvg } from "./leaders";
 import { BASKET_MARKS, RESTRICTED, STRUCTURE_INK, amenitySymbol, basketMark, dropZoneSymbol, gateSymbol, mandoSymbol, structureLegend, structureSymbol, type StructureDraw, type StructureInk } from "./symbols";
 import { isLineKind, structureHeight, structurePath, structureRoof, structureWidth } from "./structures";
 import { addOnRoof, buildingFrame } from "./buildingParts";
@@ -102,6 +103,7 @@ const STRUCTURE_SHADOW: Record<MapTheme, number> = { forest: 0.35, illustrated: 
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const n = (v: number) => (Math.round(v * 100) / 100).toString();
+const n4 = (v: number) => (Math.round(v * 10000) / 10000).toString();
 const pts = (p: P[]) => p.map(q => `${n(q.x)},${n(q.y)}`).join(" ");
 const pathD = (p: P[], closed = false) => p.map((q, i) => `${i ? "L" : "M"}${n(q.x)} ${n(q.y)}`).join("") + (closed ? "Z" : "");
 
@@ -147,6 +149,10 @@ export type MapLayers = {
   canopy?: CanopyGrid | null;
   /** Labels moved or hidden by hand (the course map's page): each one marked to be picked. */
   labelAt?: MapStyle["labelAt"];
+  /** How big each kind of label or symbol is (the course map's page). */
+  sizes?: MapStyle["sizes"];
+  /** Leader lines from moved marks (the course map's page). */
+  leaders?: MapStyle["leaders"];
   /** Each hole's own settings drawn: all of them (the course map), or its lines alone (a tee
    * sign or hole page, whose circle and other tees are its own). */
   ownHoles?: boolean | "lines";
@@ -961,7 +967,8 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       // (this hole's own settings over the map's)
       const s = layers.ownHoles ? holeStyleOf(s0, st.holeId, layers.ownHoles === "lines") : s0;
       // (where its lines stop, by its own putting circle: drawn or not, the hole's own say)
-      const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1)) / k) + 3 / k;
+      // (a basket sized on its own on the course map: its lines stop by its mark as drawn)
+      const short = (s.circle ? CIRCLE_ONE_FT : (4 * ts * (s.basketSize ?? 1) * (st.basketId ? layers.labelAt?.[`basket:${st.basketId}`]?.size ?? 1 : 1)) / k) + 3 / k;
       if (classicLook) ownEnd = Math.max(short, 22 / k) + 8 / k;
       const hole = doc.holes.find(h => h.id === st.holeId)!;
       const o = dim(st.holeId);
@@ -1173,11 +1180,33 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     if (!o) return p;
     if (o.hidden) return null;
     const c = Math.cos(-rot), sn = Math.sin(-rot);
-    return { x: p.x + (o.dx * c - o.dy * sn) * k, y: p.y + (o.dx * sn + o.dy * c) * k };
+    const dx = o.dx ?? 0, dy = o.dy ?? 0;
+    return { x: p.x + (dx * c - dy * sn) * k, y: p.y + (dx * sn + dy * c) * k };
   };
-  const label = (id: string, p: P, draw: (q: P) => string) => {
-    const q = place(id, p);
-    if (q) sym.push(moved ? `<g data-label="${id}">${draw(q)}</g>` : draw(q));
+  /** How big a label or symbol is: its own size times its kind's (the kind: the start of its id). */
+  const sizeOf = (id: string, kind = id.slice(0, id.indexOf(":"))) => (moved?.[id]?.size ?? 1) * (layers.sizes?.[kind] ?? 1);
+  // (leader lines: under every mark and label)
+  const leads: string[] = [];
+  /** `fixed`: a symbol, on what it marks (sized or hidden, never moved); `kind`: its kind's size;
+   * `self`: it sizes itself (`draw` given its size: a gate's posts stay where they stand); `attrs`:
+   * more said about it, for the page to show it sized as it's dragged; `lead`: a mark of one spot,
+   * `at`, `r` across (`square`: a sign), with a leader line back to it once it's moved off. */
+  const label = (id: string, p: P, draw: (q: P, z: number) => string, o: { fixed?: boolean; kind?: string; self?: boolean; attrs?: string; lead?: { at: P; r: number; square?: boolean } } = {}) => {
+    const q = o.fixed ? (moved?.[id]?.hidden ? null : p) : place(id, p);
+    if (!q) return;
+    // (sized about its own spot, where it goes)
+    const z = sizeOf(id, o.kind), body = o.self ? draw(q, z) : Math.abs(z - 1) > 1e-4 ? `<g transform="translate(${n(q.x)} ${n(q.y)}) scale(${n4(z)}) translate(${n(-q.x)} ${n(-q.y)})">${draw(q, 1)}</g>` : draw(q, 1);
+    let attrs = o.attrs ?? "";
+    if (o.lead) {
+      const own = moved?.[id], L = { ...leaderOf(layers.leaders, own?.leader), color: leaderOf(layers.leaders, own?.leader).color || pal.label, halo: pal.labelHalo, square: o.lead.square }, r = o.lead.r * z;
+      const line = own && (own.dx || own.dy) ? leaderSvg(q, o.lead.at, r, L, ts) : "";
+      // (on the page: a place for it, and how to draw it there as the mark is dragged)
+      if (moved) {
+        leads.push(`<g data-leader="${id}">${line}</g>`);
+        attrs += ` data-anchor="${n(o.lead.at.x)} ${n(o.lead.at.y)}" data-lead="${esc(JSON.stringify({ ...L, r, ts }))}"`;
+      } else if (line) leads.push(line);
+    }
+    sym.push(moved ? `<g data-label="${id}" data-at="${n(q.x)} ${n(q.y)}"${attrs}>${body}</g>` : body);
   };
 
   // Contour heights (a halo of the ground's color breaks the line under them)
@@ -1397,9 +1426,11 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
     // A gate's two posts are drawn together, once
     const pair = m.pairId ? mandos.find(o => o.id === m.pairId) : undefined;
     if (pair && pair.id < m.id) continue;
-    sym.push(`<g opacity="${dim(m.holeId)}">${pair ? gateSymbol(toScreen(m), toScreen(pair), m.rotation - view.rotation, 1.3 * ts) : mandoSymbol(toScreen(m), m.rotation - view.rotation, m.side, 1.3 * ts)}</g>`);
+    // (a gate: each post sized where it stands)
+    const pq = pair && toScreen(pair), u = 1.3 * ts, rot = m.rotation - view.rotation, a = toScreen(m);
+    label(`mando:${m.id}`, a, (q, z) => `<g opacity="${dim(m.holeId)}">${pq ? gateSymbol(q, pq, rot, u * z) : z === 1 ? mandoSymbol(q, rot, m.side, u) : `<g transform="translate(${n(q.x)} ${n(q.y)}) scale(${n4(z)}) translate(${n(-q.x)} ${n(-q.y)})">${mandoSymbol(q, rot, m.side, u)}</g>`}</g>`, pq ? { fixed: true, self: true, attrs: ` data-gate="${n(a.x)} ${n(a.y)} ${n(pq.x)} ${n(pq.y)} ${n(rot)} ${n4(u * sizeOf(`mando:${m.id}`))}"` } : { self: true, lead: { at: a, r: 3.4 * u } });
   }
-  for (const dz of items.filter(i => i.type === "dropzone") as DropZoneItem[]) sym.push(`<g opacity="${dim(dz.holeId)}">${dropZoneSymbol(toScreen(dz), 1.15 * ts)}</g>`);
+  for (const dz of items.filter(i => i.type === "dropzone") as DropZoneItem[]) label(`dz:${dz.id}`, toScreen(dz), q => `<g opacity="${dim(dz.holeId)}">${dropZoneSymbol(q, 1.15 * ts)}</g>`, { lead: { at: toScreen(dz), r: 6.6 * 1.15 * ts } });
 
   // Amenities, by what each is to a player: essentials always marked, comforts near the play and
   // where there's room, the landscape's things (poles, lights, a gate) drawn as what they are
@@ -1443,12 +1474,10 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
       for (let ring = 1; !at && ring <= 3; ring++) for (let k2 = 0; k2 < 12 && !at; k2++) { const ang = (k2 / 12) * Math.PI * 2, d = ring * 6.5 * ts, q = { x: p.x + Math.cos(ang) * d, y: p.y + Math.sin(ang) * d }; if (free(q)) at = q; }
       if (!at) { if (w.rank >= 0) continue; at = p; }
       placed.push({ a: w.a, p: at, n: 1 });
-      taken.push({ p: at, r: 6.5 * ts });
+      // (moved off its spot by hand, its spot is still kept: the others stay where they were)
+      if (!moved?.[`am:${w.a.id}`]?.hidden) taken.push({ p: at, r: 6.5 * ts * sizeOf(`am:${w.a.id}`, `am:${w.a.kind}`) });
     }
-    for (const q of placed) {
-      sym.push(amenitySymbol(q.a.kind, q.p, 0.85 * ts));
-      if (q.n > 1) sym.push(`<g data-symbol="count"><circle cx="${n(q.p.x + 6.2 * ts)}" cy="${n(q.p.y - 6.2 * ts)}" r="${n(3.6 * ts)}" fill="#1b1d1a" stroke="#ffffff" stroke-width="${n(0.6 * ts)}"/><text x="${n(q.p.x + 6.2 * ts)}" y="${n(q.p.y - 6.2 * ts + 1.6 * ts)}" text-anchor="middle" font-size="${n(4.6 * ts)}" font-weight="800" fill="#ffffff" font-family="system-ui,sans-serif">${q.n}</text></g>`);
-    }
+    for (const q of placed) label(`am:${q.a.id}`, q.p, at => amenitySymbol(q.a.kind, at, 0.85 * ts) + (q.n > 1 ? `<g data-symbol="count"><circle cx="${n(at.x + 6.2 * ts)}" cy="${n(at.y - 6.2 * ts)}" r="${n(3.6 * ts)}" fill="#1b1d1a" stroke="#ffffff" stroke-width="${n(0.6 * ts)}"/><text x="${n(at.x + 6.2 * ts)}" y="${n(at.y - 6.2 * ts + 1.6 * ts)}" text-anchor="middle" font-size="${n(4.6 * ts)}" font-weight="800" fill="#ffffff" font-family="system-ui,sans-serif">${q.n}</text></g>` : ""), { kind: `am:${q.a.kind}`, lead: { at: toScreen(q.a), r: 6.6 * 0.85 * ts, square: true } });
   }
 
   // Tees and baskets, then hole numbers
@@ -1472,7 +1501,8 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   }
   for (const b of items.filter(i => i.type === "basket") as BasketItem[]) {
     const p = toScreen(b);
-    const bs = s.basketSize ?? 1, r = 5.2 * ts * bs;
+    const bs = (s.basketSize ?? 1) * (moved?.[`basket:${b.id}`]?.size ?? 1), r = 5.2 * ts * bs;
+    if (moved?.[`basket:${b.id}`]?.hidden) continue;
     const o = Math.max(...[b.holeId, ...(b.alsoHoles ?? [])].map(h => Number(dim(h))));
     const multi = holeBaskets(doc, b.holeId).length > 1;
     // (a basket several holes play to carries each one's number)
@@ -1508,9 +1538,10 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
         under = `<path d="M${n(a.x)} ${n(a.y)}L${n(c.x)} ${n(c.y)}" stroke="#6b5138" stroke-width="${n(Math.max(0.8 * k, 1.1 * ts))}" stroke-linecap="square"/><circle cx="${n(e.x)}" cy="${n(e.y)}" r="${post}" fill="#4d3826"/><circle cx="${n(f.x)}" cy="${n(f.y)}" r="${post}" fill="#4d3826"/>`; }
       under = `<g data-mount="${mount}">${under}</g>`;
     }
-    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${basketMark(s.basketMark ?? "basket", p, 0.72 * ts * bs, s.basket, number, under)}`);
+    // (its mark and letter picked and sized together, about the basket's spot; what it stands on stays to scale)
+    sym.push(`<g opacity="${o}" data-hole="${b.holeId}">${moved ? `<g data-label="basket:${b.id}" data-at="${n(p.x)} ${n(p.y)}">` : ""}${basketMark(s.basketMark ?? "basket", p, 0.72 * ts * bs, s.basket, number, under)}`);
     if (multi) sym.push(textLabel({ x: p.x + r * 1.6, y: p.y - r * 1.1 }, b.position, 7 * ts, { color: pal.label, weight: 800 }));
-    sym.push(`</g>`);
+    sym.push(`${moved ? "</g>" : ""}</g>`);
   }
   // Hole number badges at the tees used (the main tee): beside or behind the pad, where they were placed
   for (const st of layers.stats) {
@@ -1530,7 +1561,7 @@ export const renderMapLayers = (doc: CourseDoc, view: MapView, layers: MapLayers
   // Text labels placed on the map
   for (const l of items.filter(i => i.type === "label") as LabelItem[]) label(`text:${l.id}`, toScreen(l), q => textLabel(q, l.text, l.fontSize * 0.8 * ts, { color: l.color, weight: 700 }));
 
-  return { svg: `<defs>${defs.join("")}</defs>${out.join("")}${sym.join("")}`, toScreen };
+  return { svg: `<defs>${defs.join("")}</defs>${out.join("")}${leads.join("")}${sym.join("")}`, toScreen };
 };
 
 // The painted land takes a moment: keep the last few, keyed by what they depend on (so typing a
@@ -2394,7 +2425,7 @@ const posterPage = (doc: CourseDoc, opts: PosterOptions) => {
       // Pictures, QR codes and sponsors added to the map (the course's own name filled in)
       parts.push(extrasSvg(s.mapExtras, s.sponsors, "", { hole: "", par: "", length: "", course: title, name: "" }, W, H, s.font, (id, c) => `<g data-el="${id}">${c}</g>`));
       if (last) {
-        const map = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy, labelAt: s.labelAt ?? {}, avoid: covers, ownHoles: true }, "pm");
+        const map = renderMapLayers(doc, view, { stats, contours: opts.contours, hillshade: opts.hillshade, textScale: ts * 0.9, fontFamily: s.font, canopy: opts.canopy, labelAt: s.labelAt ?? {}, sizes: s.sizes, leaders: s.leaders, avoid: covers, ownHoles: true }, "pm");
         parts[mapAt] = `<g data-el="map" data-box="0 0 ${n(W)} ${n(H)}" data-k="${scale}" data-rot="${rotation}">${map.svg}</g>`;
         return { svg: wrapSvg(W, H, parts.join(""), opts.dpi), width: W, height: H, page, holeLines: holeLinesOf(stats, map.toScreen) };
       }

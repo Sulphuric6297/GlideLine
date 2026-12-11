@@ -12,7 +12,7 @@ import { activeLayout, otherTeesAs, lengthsFrom, withLines, holeBaskets, holeTee
 import { dist, rotatePoint } from "./geom";
 import { holeStats } from "./holeStats";
 import { markingsInView, northArrow, palette, scaleBar, wrapSvg, teeLevelOf } from "./mapSvg";
-import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, holeFacts, holeMap, holeOfText, obKey, type PrintMap, type SignArt } from "./teeSign";
+import { autoRules, cardStyle, teeName, courseNameAs, elevationProfile as profile, frameOf, holeFacts, holeMap, holeOfText, obKey, type PrintMap, type SignArt } from "./teeSign";
 import { fmtDist, fmtElev } from "./units";
 import { extrasSvg, followName, piecer } from "./pieces";
 
@@ -72,7 +72,7 @@ export const pageMapOf = (doc: Pick<CourseDoc, "style" | "holes">, holeId: strin
   const show = (p: "throwLine" | "distances" | "circle") => h.show?.[p] ?? g.show?.[p];
   return { others: h.others ?? g.others ?? "faded", fade: h.fade ?? g.fade ?? 0.35, throwLines: show("throwLine") ?? true, circle: show("circle") ?? doc.style.circle, distances: show("distances") ?? doc.style.distances,
     basketMark: h.basketMark ?? g.basketMark ?? doc.style.basketMark ?? "basket", basketSize: h.basketSize ?? g.basketSize ?? doc.style.basketSize ?? 1,
-    style: g.style || h.style ? { ...g.style, ...h.style } : undefined };
+    style: g.style || h.style ? { ...g.style, ...h.style } : undefined, frame: g.frame || h.frame ? frameOf(g.frame, h.frame) : undefined };
 };
 
 /** A hole's page settings: its look, and each piece's place (the hole's own over the course's;
@@ -135,7 +135,7 @@ export const renderHolePage = (doc: CourseDoc, holeId: string, size: HolePageSiz
   const done = st.complete;
 
   parts.push(`<rect width="${n(W)}" height="${n(H)}" fill="${PAPER}"/>`);
-  parts.push(P.wrap("map", `<clipPath id="${uid}-clip"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}"/></clipPath><g clip-path="url(#${uid}-clip)" data-part="map"><g transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`));
+  parts.push(P.wrap("map", `<clipPath id="${uid}-clip"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}"/></clipPath><g clip-path="url(#${uid}-clip)" data-part="map"><g data-frame="${n(box.w)},${n(box.h)}" transform="translate(${n(box.x)} ${n(box.y)})">${map.svg}</g></g>`));
   // Just the hole: its number, big, in the corner over the picture
   if (justHole) {
     const fs = 150 * u;

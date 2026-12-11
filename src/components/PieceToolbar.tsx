@@ -5,22 +5,29 @@
 // among what was added, then Reset, Duplicate and Hide or Delete. The same for the course map, tee
 // signs, hole pages and the scorecard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Trash2, Type, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Blend, Bold, BringToFront, Check, Copy, Crop, Maximize, EyeOff, Flag, Italic, Link2, Minus, MoreHorizontal, Palette, Pencil, Plus, RotateCcw, Scaling, SendToBack, Spline, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { fontsIn } from "../lib/fontLoad";
 import { useCourse } from "../state/course";
 import { api, SERVER } from "../auth/api";
 import { useServerCourse } from "../auth/courses";
 import { ColorSwatches } from "./ColorSwatches";
 import { FontPicker } from "./FontPicker";
+import { leaderAll, setLeader, sizeAllLike } from "./PageEditor";
+import { LeaderControls } from "./LeaderControls";
 import { HolePicker } from "./PrintPanel";
 import { Disc, SHEET, SheetFold, tileCls, useUnfold } from "./mobile/SheetFold";
 import { duplicatePicked, moreOf, orderOf, patchPicked, pickedOf, removePicked, reorderPicked, resetPicked, takeOpening, type TargetKey } from "./printouts";
+
+import type { MapFrame } from "../types";
 
 const commit = () => useCourse.getState().commit();
 
 /** How the picked piece is drawn on the page right now (the editor reads it off the page): its
  * lettering's color and weight, its panel's color, and whether it has lettering or a panel at all. */
 export type Drawn = { color?: string; fill?: string; bold?: boolean; text: boolean; panel: boolean };
+
+/** The zoom `f` times closer, kept between half and four times the fit (about 100%: just fitting). */
+const zoomTo = (fr: MapFrame, f: number) => { const z = Math.min(4, Math.max(0.5, (fr.zoom ?? 1) * f)); return Math.abs(z - 1) < 0.02 ? undefined : z; };
 
 /** A color's button: the lettering's (an A over its color) or the panel's (a square of it). */
 function Swatch({ value, label, icon, on, onClick }: { value: string; label: string; icon: "letters" | "panel"; on: boolean; onClick: () => void }) {
@@ -35,9 +42,9 @@ function Swatch({ value, label, icon, on, onClick }: { value: string; label: str
 
 /** A phone's Size: the piece's size from small to big, shown on the page as the slider moves and
  * kept when it's let go (one undo step). */
-function SizeSlider({ pt, scale, onGrow, onGrowLive }: { pt?: number; scale?: number; onGrow: (f: number) => void; onGrowLive?: (f: number | null) => void }) {
+function SizeSlider({ pt, scale, range, onGrow, onGrowLive }: { pt?: number; scale?: number; range?: [number, number]; onGrow: (f: number) => void; onGrowLive?: (f: number | null) => void }) {
   const now = pt ?? (scale ?? 1) * 100;
-  const [min, max] = pt !== undefined ? [4, Math.max(120, Math.ceil(now * 2))] : [20, Math.max(400, Math.ceil(now * 2))];
+  const [min, max] = range ?? (pt !== undefined ? [4, Math.max(120, Math.ceil(now * 2))] : [20, Math.max(400, Math.ceil(now * 2))]);
   const [held, setHeld] = useState<number | null>(null);
   const v = held ?? now;
   const done = () => {
@@ -59,7 +66,11 @@ function SizeSlider({ pt, scale, onGrow, onGrowLive }: { pt?: number; scale?: nu
   );
 }
 
-export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditText, onDone, onPanel, docked = false, drawn }: {
+/** A tee sign's or hole page's hole picture: sliding and zooming the map in its frame (on: a drag on
+ * it slides the map, the wheel zooms it), its zoom, and back to fitting. */
+export type Framing = { on: boolean; set: (on: boolean) => void; frame: MapFrame; reframe: (p: Partial<MapFrame>, history?: boolean) => void };
+
+export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditText, onDone, onPanel, docked = false, drawn, framing }: {
   t: TargetKey;
   id: string;
   /** Bigger or smaller by `f` (about its middle). */
@@ -73,10 +84,11 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   onPanel?: (open: boolean) => void;
   docked?: boolean;
   drawn?: Drawn;
+  framing?: Framing;
 }) {
   const doc = useCourse(c => c.doc);
   const p = pickedOf(doc, t, id);
-  const [pop, setPop] = useState<"link" | "opacity" | "more" | "order" | "holes" | "color" | "fill" | "font" | "size" | "arrange" | null>(null);
+  const [pop, setPop] = useState<"link" | "opacity" | "more" | "order" | "holes" | "color" | "fill" | "font" | "size" | "arrange" | "leader" | null>(null);
   const linkRef = useRef<HTMLInputElement>(null);
   useEffect(() => { onPanel?.(docked && !!pop); }, [docked, pop, onPanel]);
   // (a phone: what's unfolded under its tools, kept while it folds away)
@@ -95,7 +107,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   const bold = p.bold ?? (p.kind === "piece" ? drawn?.bold : undefined) ?? false;
   // (a pop-up: under its button; docked, in the short panel over the toolbar instead, see below)
   const float = (el: ReactNode) => (docked ? null : el);
-  const popAt = (w: string) => `absolute left-0 top-full mt-2 ${w} z-[80] glass ring-1 ring-white/15 rounded-[14px]`;
+  const popAt = (w: string) => `absolute left-0 top-full mt-2 ${w} z-[80] glass-solid ring-1 ring-white/15 rounded-[14px]`;
   const linkInput = <input ref={linkRef} aria-label="Link" placeholder="https://" className="w-full rounded-[10px] bg-white/[0.1] px-2.5 py-2 text-sm touch:text-base text-zinc-50 placeholder:text-zinc-500 focus:outline-none" value={p.url ?? ""} onChange={e => patchPicked(t, id, { url: e.target.value }, false)} onBlur={commit} onKeyDown={e => { if (e.key === "Enter") { commit(); setPop(null); } }} />;
   const linkBody = <>{linkInput}<PublicLinks onPick={url => { patchPicked(t, id, { url }); setPop(null); }} /></>;
   const opacityBody = (
@@ -144,15 +156,43 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
   const colorBody = <ColorSwatches value={p.color ?? drawn?.color} onPick={(c, live) => patchPicked(t, id, { color: c }, !live)} onDone={commit} />;
   const fillBody = <ColorSwatches value={p.fill ?? drawn?.fill} onPick={(c, live) => patchPicked(t, id, { fill: c }, !live)} onDone={commit} none={p.fill ? { label: noPanel, on: () => { patchPicked(t, id, { fill: undefined }); setPop(null); } } : undefined} />;
   const hideable = p.removable || p.hideable !== false;
+  // (a mark moved off its spot: its leader line, its own or as every one is)
+  const lid = id.slice(6), lead = p.leader;
+  const leaderBody = lead && <>
+    <LeaderControls toggle="Show leader line" value={lead.set} onChange={(v, live) => setLeader(lid, "color" in v && !v.color ? { color: "" } : v, !live)} onDone={commit} testid="piece-leader-menu" />
+    <div className="flex gap-1.5 mt-1">
+      <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => leaderAll(lid)} data-testid="piece-leader-all">Apply to all</button>
+      {lead.own && <button className="flex-1 min-h-8 touch:min-h-[44px] rounded-full bg-white/[0.1] hover:bg-white/[0.16] active:bg-white/[0.18] text-[12px] touch:text-[14px] font-semibold text-zinc-50" onClick={() => setLeader(lid, { show: undefined, line: undefined, shape: undefined, end: undefined, color: undefined, width: undefined, opacity: undefined })} data-testid="piece-leader-reset">Reset</button>}
+    </div>
+  </>;
   const tools = (
     <>
       <span className="text-[12px] touch:text-[13px] font-semibold text-zinc-300 pl-1.5 pr-1 max-w-[130px] truncate shrink-0" data-testid="piece-name">{p.label}</span>
+      {framing && (
+        <span className="flex items-center shrink-0" data-testid="piece-framing">
+          <button className={`${b} px-2 text-[12px] font-semibold ${framing.on ? "bg-orange-400 text-zinc-950 hover:bg-orange-300" : ""}`} aria-pressed={framing.on} title="Pan and zoom the map in its frame (or double-click it)" onClick={() => framing.set(!framing.on)} data-testid="piece-frame"><Crop size={14} />Pan and zoom</button>
+          {framing.on && <>
+            <button className={b} aria-label="Zoom out" title="Zoom out (or scroll)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.15) })} data-testid="piece-frame-out"><ZoomOut size={15} /></button>
+            <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[42px] text-center" data-testid="piece-frame-zoom">{Math.round((framing.frame.zoom ?? 1) * 100)}%</span>
+            <button className={b} aria-label="Zoom in" title="Zoom in (or scroll)" onClick={() => framing.reframe({ zoom: zoomTo(framing.frame, 1.15) })} data-testid="piece-frame-in"><ZoomIn size={15} /></button>
+            <button className={b} aria-label="Zoom to fit" title="Zoom to fit" disabled={!framing.frame.zoom && !framing.frame.x && !framing.frame.y} onClick={() => framing.reframe({ zoom: undefined, x: undefined, y: undefined })} data-testid="piece-frame-fit"><Maximize size={14} /></button>
+          </>}
+        </span>
+      )}
       {has.font && <div className="shrink-0"><FontPicker compact label="Font" value={p.font} inherit={p.inherit} onPick={f => patchPicked(t, id, { font: f })} onPreview={onPreviewFont} used={fontsIn(doc)} testid="piece-font" /></div>}
-      {has.size && size !== null && (
+      {has.size && size !== null && !framing?.on && (
         <span className="flex items-center shrink-0" data-testid="piece-size">
           <button className={b} aria-label="Smaller" title="Smaller" onClick={() => onGrow(1 / 1.12)}><Minus size={15} /></button>
           <span className="text-[12.5px] tabular-nums text-zinc-100 min-w-[38px] text-center">{size}</span>
           <button className={b} aria-label="Bigger" title="Bigger" onClick={() => onGrow(1.12)}><Plus size={15} /></button>
+          {/* (sized apart from the rest of its kind: every one of them made this size) */}
+          {p.allOf && <button className={`${b} px-2 text-[12px] font-semibold whitespace-nowrap`} title={`Make all ${p.allOf} this size`} aria-label={`Apply to all ${p.allOf}`} onClick={() => sizeAllLike(id.slice(6))} data-testid="piece-size-all">Apply to all</button>}
+        </span>
+      )}
+      {lead && (
+        <span className="relative shrink-0">
+          <button className={`${b} ${pop === "leader" ? "bg-white/[0.18]" : ""}`} aria-label="Leader line" title="Leader line" aria-pressed={pop === "leader"} onClick={() => setPop(pop === "leader" ? null : "leader")} data-testid="piece-leader"><Spline size={15} /></button>
+          {pop === "leader" && float(<div className={`${popAt("w-72")} p-3 max-h-[70vh] overflow-y-auto`}>{leaderBody}</div>)}
         </span>
       )}
       {(has.color || has.fill) && sep}
@@ -223,7 +263,10 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
         {has.align && <button className={`${b} flex-1 rounded-[12px] bg-white/[0.07]`} aria-label={`Lines: ${align === "start" ? "left" : align === "middle" ? "centered" : "right"}`} onClick={() => patchPicked(t, id, { align: nextAlign })}><AlignIcon size={17} /></button>}
       </div>
     );
-    const sizeBody = has.size && size !== null && <SizeSlider pt={p.pt} scale={p.scale} onGrow={onGrow} onGrowLive={has.url ? undefined : onGrowLive} />;
+    const sizeBody = has.size && size !== null && <>
+      <SizeSlider pt={p.pt} scale={p.scale} range={id.startsWith("label:") ? [30, 400] : undefined} onGrow={onGrow} onGrowLive={has.url ? undefined : onGrowLive} />
+      {p.allOf && <button className="mt-3 w-full min-h-[44px] rounded-full bg-white/[0.1] active:bg-white/[0.18] text-[14px] font-semibold text-zinc-50" onClick={() => sizeAllLike(id.slice(6))} data-testid="piece-size-all">Apply to all {p.allOf}</button>}
+    </>;
     const panels: Record<string, [string, ReactNode]> = {
       link: ["Where it takes you", linkBody],
       font: [has.font ? "Font" : "Lettering", <>
@@ -232,6 +275,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
         {sizeBody}
       </>],
       size: ["Size", sizeBody],
+      leader: ["Leader line", leaderBody],
       color: [has.color && has.fill ? "Colors" : has.color ? "Lettering color" : "Panel color", <>
         {has.color && <>{has.fill && <div className="text-[12px] text-zinc-400 mb-1.5">Lettering</div>}{colorBody}</>}
         {has.fill && <>{has.color && <div className="text-[12px] text-zinc-400 mt-3 mb-1.5">Panel</div>}{fillBody}</>}
@@ -254,7 +298,7 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
     const shownPanel = shownKey ? panels[shownKey] ?? null : null;
     const tool = (key: string, label: string, icon: ReactNode, onClick?: () => void) => (
       <button key={key} onClick={onClick ?? (() => { setPop(pop === key ? null : (key as typeof pop)); if (key === "link") setTimeout(() => linkRef.current?.focus(), 0); })} aria-pressed={onClick ? undefined : pop === key} data-testid={`piece-tool-${key}`}
-        className={tileCls(pop === key).replace("min-w-[58px]", "min-w-[46px]")}>
+        className={tileCls(pop === key).replace("min-w-[58px]", "min-w-[46px]").replace("flex-1", "flex-auto")}>
         <Disc on={!onClick && pop === key}>{icon}</Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">{label}</span>
       </button>
     );
@@ -262,13 +306,23 @@ export function PieceToolbar({ t, id, onGrow, onGrowLive, onPreviewFont, onEditT
       <div className={SHEET} onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} data-testid="piece-sheet">
         <div className="flex items-center gap-1 px-2 pt-2.5 pb-2" data-page-bar data-testid="piece-toolbar" role="toolbar" aria-label={`${p.label} settings`}>
           <button className="shrink-0 min-w-[56px] h-[54px] px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 bg-orange-500 text-zinc-950 shadow-lg shadow-orange-900/40 active:bg-orange-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" onClick={onDone} aria-label="Done" data-testid="piece-done"><Check size={20} strokeWidth={2.6} /><span className="text-[11px] leading-none font-bold">Done</span></button>
-          {has.text && tool("words", "Words", <Pencil size={19} />, onEditText)}
-          {has.url && tool("link", "Link", <Link2 size={19} />)}
-          {fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
-          {has.size && !fontish && size !== null && tool("size", "Size", <Scaling size={19} />)}
-          {(has.color || has.fill) && tool("color", "Color", <Palette size={19} />)}
-          {arrange && tool("arrange", "Arrange", <BringToFront size={19} />)}
-          {extras && tool("more", "More", <MoreHorizontal size={19} />)}
+          {framing && (
+            <button onClick={() => framing.set(!framing.on)} aria-pressed={framing.on} data-testid="piece-tool-frame" className={tileCls(framing.on).replace("min-w-[58px]", "min-w-[46px]").replace("flex-1", "flex-auto")}>
+              <Disc on={framing.on}><Crop size={19} /></Disc><span className="text-[11px] leading-none font-semibold whitespace-nowrap">Pan and zoom</span>
+            </button>
+          )}
+          {/* (sliding: the map zoomed in its frame, or fitted again; a drag slides it) */}
+          {framing?.on && tool("frame-out", "Zoom out", <ZoomOut size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1 / 1.25) }))}
+          {framing?.on && tool("frame-in", "Zoom in", <ZoomIn size={19} />, () => framing.reframe({ zoom: zoomTo(framing.frame, 1.25) }))}
+          {framing?.on && tool("frame-fit", "Zoom to fit", <Maximize size={19} />, () => framing.reframe({ zoom: undefined, x: undefined, y: undefined }))}
+          {!framing?.on && has.text && tool("words", "Words", <Pencil size={19} />, onEditText)}
+          {!framing?.on && has.url && tool("link", "Link", <Link2 size={19} />)}
+          {!framing?.on && fontish && tool("font", has.font ? "Font" : "Lettering", <Type size={19} />)}
+          {!framing?.on && has.size && !fontish && size !== null && tool("size", "Size", <Scaling size={19} />)}
+          {!framing?.on && lead && tool("leader", "Leader line", <Spline size={19} />)}
+          {!framing?.on && (has.color || has.fill) && tool("color", "Color", <Palette size={19} />)}
+          {!framing?.on && arrange && tool("arrange", "Arrange", <BringToFront size={19} />)}
+          {!framing?.on && extras && tool("more", "More", <MoreHorizontal size={19} />)}
         </div>
         {/* (unfolding under its tools, as the page's tools do) */}
         {shownPanel && <SheetFold unfolded={unfolded && pop === shownKey} title={shownPanel[0]} onClose={() => setPop(null)} testid="piece-panel" closeTestid="piece-panel-done"><div className="px-3 pt-1">{shownPanel[1]}</div></SheetFold>}
